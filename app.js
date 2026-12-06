@@ -191,7 +191,7 @@ function setPoint(which, lat, lng, label){
     pins[which] = L.marker([lat, lng], {icon: icon(which === 'to' ? 'b' : ''), draggable:true, keyboard:false, zIndexOffset:1000}).addTo(map);
     pins[which].on('dragend', e => { const p = e.target.getLatLng(); setPoint(which, p.lat, p.lng); reverse(which, p); route(); });
   }
-  savePts();
+  savePts(); setHash();
 }
 map.on('click', e => { if (ride.on) return; const which = state.from ? 'to' : 'from'; setPoint(which, e.latlng.lat, e.latlng.lng); reverse(which, e.latlng); route(); });
 
@@ -269,7 +269,7 @@ $('swap').onclick = () => {
   for (const w of ['from','to']) { if (pins[w]) { map.removeLayer(pins[w]); delete pins[w]; } state[w] = null; $(w).value = ''; }
   if (t) setPoint('from', t.lat, t.lng, t.label);
   if (f) setPoint('to', f.lat, f.lng, f.label);
-  route();
+  setHash(); route();
 };
 
 /* ---------- my location ---------- */
@@ -348,7 +348,7 @@ function choose(){
 
 async function route(opt = {}){
   state.pick = null;
-  if (!state.from || !state.to) { routeLayer.clearLayers(); state.routes = []; renderWx(); return; }
+  if (!state.from || !state.to) { routeLayer.clearLayers(); parkLayer.clearLayers(); state.routes = []; renderWx(); return; }
   const id = ++state.req;
   if (!opt.quiet) { state.routes = []; showMsg('Finding bike routes…'); }
   const found = [];
@@ -411,13 +411,93 @@ function render(){
     <div class="big hide-ride">${fmtT(r.time)}<em>${fmtD(r.dist)} · ${Math.round(r.good*100)}% good paths</em></div>
     ${qbar(r)}
     <div class="legend">${[4,3,2,1,'f'].filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
-    <ul class="warn hide-ride">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : `<li class="ok">No ${tram.ready ? 'tram tracks, ' : ''}cobbles or busy roads found on this route</li>`}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}</ul>
-    <button class="go hide-ride" id="go">Start ride</button>
+    <ul class="warn hide-ride">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : `<li class="ok">No ${tram.ready ? 'tram tracks, ' : ''}cobbles or busy roads found on this route</li>`}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}${parksHtml(r)}</ul>
+    <div class="acts hide-ride"><button class="go" id="go">Start ride</button><button id="share">Share</button></div>
+    ${stepsHtml(r)}
     ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% great or good paths${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''}</small></button>`).join('')}</div>` : ''}
   </div>`;
   $('out').querySelectorAll('.opt').forEach(b => b.onclick = () => { state.pick = b.dataset.id; draw(); render(); });
   $('go').onclick = startRide;
+  $('share').onclick = e => share(e.currentTarget);
+  const open = store.get('dirs'); const dd = $('out').querySelector('.dirs'); if (dd) { dd.open = !!open; dd.ontoggle = () => store.set('dirs', dd.open); }
+  drawParks(r); clearTimeout(render.t); render.t = setTimeout(() => { const c = choose(); if (c) loadExtras(c); }, 900);
   renderWx();
+}
+
+/* ---------- directions: street names from OpenStreetMap matched to the route, plus bike parking at the destination ---------- */
+const bearing = (a, b) => (Math.atan2((b[1] - a[1]) * KX, (b[0] - a[0]) * KY) * 180 / Math.PI + 360) % 360;
+const angDiff = (a, b) => ((b - a + 540) % 360) - 180; // + = right
+const parkLayer = L.layerGroup().addTo(map);
+async function loadExtras(r){
+  if (r.extras) return; r.extras = 'loading';
+  const step = Math.max(1, Math.ceil(r.coords.length / 120));
+  const line = r.coords.filter((c, i) => i % step === 0 || i === r.coords.length - 1).map(c => c[0].toFixed(5) + ',' + c[1].toFixed(5)).join(',');
+  const end = r.coords[r.coords.length - 1];
+  try {
+    const j = await overpass(`[out:json][timeout:25];(way(around:25,${line})["highway"]["name"];nwr(around:300,${end[0].toFixed(5)},${end[1].toFixed(5)})["amenity"="bicycle_parking"];);out tags center geom;`);
+    const segs = [], parks = [];
+    for (const e of j.elements || []) {
+      const t = e.tags || {};
+      if (t.amenity === 'bicycle_parking') { const c = e.type === 'node' ? [e.lat, e.lon] : e.center ? [e.center.lat, e.center.lon] : null; if (c) parks.push({c, t, cap: parseInt(t.capacity) || 0, d: dist(c, end)}); continue; }
+      const g = e.geometry || [];
+      for (let i = 1; i < g.length; i++) segs.push({a:[g[i-1].lat, g[i-1].lon], b:[g[i].lat, g[i].lon], name: t.name});
+    }
+    r.steps = buildSteps(r, segs);
+    r.parks = parks.filter(p => p.t.access !== 'private' && (p.cap >= 20 || p.t.name || /building|shed/.test(p.t.bicycle_parking || ''))).sort((a, b) => b.cap - a.cap).slice(0, 8);
+    r.extras = 'done';
+  } catch(e) { r.extras = null; return; }
+  if (choose() === r) { render(); drawParks(r); if (ride.on) rideTick(); }
+}
+function buildSteps(r, segs){
+  const C = r.coords, names = [];
+  for (let i = 1; i < C.length; i++) {
+    const mid = [(C[i-1][0] + C[i][0]) / 2, (C[i-1][1] + C[i][1]) / 2], br = bearing(C[i-1], C[i]);
+    let best = '', bd = 12;
+    for (const s of segs) { const d = segDist(mid, s.a, s.b); if (d < bd) { const a = Math.abs(angDiff(br, bearing(s.a, s.b))); if (a < 35 || a > 145) { bd = d; best = s.name; } } }
+    names.push(best);
+  }
+  // fill short unnamed gaps (crossings, small links) with the street before
+  for (let i = 1, gap = 0; i < names.length; i++) { if (names[i]) { gap = 0; continue; } gap += dist(C[i], C[i+1]); if (gap < 40 && names[i-1]) names[i] = names[i-1]; }
+  const dirAt = (i, sign) => { let k = i, d = 0; while (k + sign >= 0 && k + sign < C.length && d < 25) { d += dist(C[k], C[k + sign]); k += sign; } return sign > 0 ? bearing(C[i], C[k]) : bearing(C[k], C[i]); };
+  const steps = [{i:0, name: names[0], turn:'start'}];
+  for (let i = 1; i < names.length; i++) {
+    const a = angDiff(dirAt(i, -1), dirAt(i, 1)), abs = Math.abs(a);
+    if (names[i] === names[i-1] && abs < 60) continue;
+    const turn = abs < 25 ? 'straight' : (abs < 55 ? 'slight ' : abs > 150 ? 'sharp ' : '') + (a > 0 ? 'right' : 'left');
+    if (names[i] === names[i-1] && r.cum[i] - r.cum[steps[steps.length-1].i] < 30) continue;
+    if (turn === 'straight' && !names[i]) continue;
+    steps.push({i, name: names[i], turn});
+  }
+  // drop steps that last only a few metres, then measure each one
+  const keep = steps.filter((s, k) => k === 0 || k === steps.length - 1 || r.cum[steps[k+1].i] - r.cum[s.i] >= 20 || s.turn !== 'straight');
+  keep.forEach((s, k) => { s.d = (k + 1 < keep.length ? r.cum[keep[k+1].i] : r.cum[C.length - 1]) - r.cum[s.i]; });
+  return keep;
+}
+const ARROW = {start:'●', straight:'↑', left:'←', right:'→', 'slight left':'↖', 'slight right':'↗', 'sharp left':'↙', 'sharp right':'↘'};
+const stepText = s => s.turn === 'start' ? `Start on ${s.name || 'the path'}` : s.turn === 'straight' ? `Continue onto ${s.name}` : `${s.turn[0].toUpperCase() + s.turn.slice(1)}${s.name ? ' onto ' + s.name : ''}`;
+function stepsHtml(r){
+  if (!r.steps || r.steps.length < 2) return '';
+  return `<details class="dirs hide-min hide-ride"><summary>Directions, ${r.steps.length} steps</summary><ol>${r.steps.map(s => `<li><i>${ARROW[s.turn]}</i><span>${esc(stepText(s))}</span><b>${fmtD(s.d)}</b></li>`).join('')}<li><i>◆</i><span>Arrive at ${esc(state.to.label)}</span><b></b></li></ol></details>`;
+}
+const parkName = p => p.t.name || (/building|shed/.test(p.t.bicycle_parking || '') ? 'Indoor bike parking' : 'Bike racks');
+const parkFacts = p => [p.cap ? p.cap + ' places' : '', p.t.covered === 'yes' ? 'covered' : '', p.t.fee === 'yes' ? 'paid' : p.t.fee === 'no' ? 'free' : '', p.t.supervised === 'yes' ? 'guarded' : '', Math.round(p.d / 10) * 10 + ' m from destination'].filter(Boolean).join(' · ');
+function drawParks(r){
+  parkLayer.clearLayers();
+  for (const p of (r && r.parks) || []) L.marker(p.c, {icon: L.divIcon({className:'', html:'<div class="park">P</div>', iconSize:[22,22], iconAnchor:[11,11]})}).bindPopup(`<b>${esc(parkName(p))}</b><br>${esc(parkFacts(p))}`).addTo(parkLayer);
+}
+function parksHtml(r){
+  if (!r.parks || !r.parks.length) return '';
+  const p = r.parks.slice().sort((a, b) => (b.t.name ? 1 : 0) - (a.t.name ? 1 : 0) || a.d - b.d)[0];
+  return `<li class="ok">Bike parking near the destination: ${esc(parkName(p))}${p.cap ? ', ' + p.cap + ' places' : ''}${r.parks.length > 1 ? `, and ${r.parks.length - 1} more on the map` : ''}</li>`;
+}
+
+/* ---------- share: the route lives in the link ---------- */
+const fromHash = () => { const m = /^#(-?[\d.]+),(-?[\d.]+);(-?[\d.]+),(-?[\d.]+)$/.exec(location.hash); return m ? m.slice(1).map(Number) : null; };
+function setHash(){ try { history.replaceState(null, '', state.from && state.to ? `#${state.from.lat.toFixed(5)},${state.from.lng.toFixed(5)};${state.to.lat.toFixed(5)},${state.to.lng.toFixed(5)}` : location.pathname); } catch(e) {} }
+async function share(btn){
+  const url = location.href;
+  try { if (navigator.share) return await navigator.share({title:'Fiets Amsterdam route', url}); await navigator.clipboard.writeText(url); btn.textContent = 'Link copied'; }
+  catch(e) { if (e.name !== 'AbortError') btn.textContent = 'Copy the link from the address bar'; }
 }
 
 /* ---------- ride mode: follow your position, show what is left, reroute when you leave the route ---------- */
@@ -444,6 +524,9 @@ function rideTick(){
   for (let i = 1; i < r.coords.length; i++) { const d = segDist(me.pos, r.coords[i-1], r.coords[i]); if (d < bd) { bd = d; bi = i; } }
   const left = Math.max(0, r.dist - r.cum[bi] + dist(me.pos, r.coords[bi]));
   $('left').innerHTML = `${fmtT(left / SPEED)}<em>${fmtD(left)} left</em>`;
+  const nx = (r.steps || []).find(s => s.i >= bi && s.turn !== 'start');
+  $('next').hidden = !nx;
+  if (nx) { const dn = Math.max(0, r.cum[nx.i] - r.cum[bi] + dist(me.pos, r.coords[bi])); $('next').innerHTML = `<i>${ARROW[nx.turn]}</i><span>${dn < 25 ? '' : 'In ' + fmtD(dn) + ': '}${esc(stepText(nx))}</span>`; }
   if (ride.follow) map.panTo(me.pos, {animate:true});
   if (dist(me.pos, r.coords[r.coords.length - 1]) < 30) return stopRide('You have arrived.');
   // off the route for a few fixes in a row: plan again from where you are
@@ -511,11 +594,13 @@ function renderWx(){
 
 $('grip').onclick = () => $('panel').classList.toggle('min');
 
-const saved = store.get('pts');
+const hp = fromHash();
+const saved = hp ? {from:{lat:hp[0], lng:hp[1]}, to:{lat:hp[2], lng:hp[3]}} : store.get('pts');
 if (saved && saved.from) setPoint('from', saved.from.lat, saved.from.lng, saved.from.label);
 if (saved && saved.to) setPoint('to', saved.to.lat, saved.to.lng, saved.to.label);
 window.fiets = {map};
 setQ(q.on);
 renderWx();
+if (hp) { reverse('from', L.latLng(hp[0], hp[1])); reverse('to', L.latLng(hp[2], hp[3])); }
 route();
 }

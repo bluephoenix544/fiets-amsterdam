@@ -118,6 +118,17 @@ details dd{margin:0}
 .stop{background:var(--red);color:#fff}
 .leaflet-popup-content{font:14px/1.4 Barlow,system-ui,sans-serif;margin:10px 14px}
 .leaflet-popup-content b.g{display:inline-block;color:#fff;border-radius:5px;padding:0 7px;margin-right:4px}
+.acts{display:flex;gap:8px;margin-top:12px}
+.acts .go{margin:0;flex:1}
+.dirs ol{list-style:none;margin:6px 0 0;padding:0}
+.dirs li{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-top:1px solid var(--line);color:var(--ink)}
+.dirs li i,.next i{font-style:normal;font-weight:700;width:20px;text-align:center;flex:none}
+.dirs li span{flex:1}
+.dirs li b{white-space:nowrap;color:var(--mute);font-weight:500}
+.next{display:none;gap:10px;align-items:center;font-size:18px;font-weight:600;margin-top:8px;padding:10px 12px;background:var(--soft);border-radius:10px}
+.next i{font-size:24px}
+.riding .next:not([hidden]){display:flex}
+.park{width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;font:700 13px/22px Barlow,system-ui,sans-serif;text-align:center;border:1px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 </style>
 </head>
 <body>
@@ -138,6 +149,7 @@ details dd{margin:0}
     <button id="recenter" hidden>Recenter</button>
     <button class="stop" id="stop">Stop</button>
   </div>
+  <div class="next" id="next" hidden></div>
   <div class="hide-ride">
   <div class="field"><span class="dot" aria-hidden="true"></span>
     <input type="text" id="from" placeholder="Start, or tap the map" autocomplete="off" aria-label="Start">
