@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fiets Amsterdam</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: practical, calm, a tool you use while standing next to your bike
+   IDEA: a cyclist's quality map: every street graded like a traffic light
+   PICTURE: full-screen light map, streets coloured great to poor, route drawn on top
+   COLOUR and TYPE: quality scale green/amber/red, ferry blue, UI in Amsterdam red and black; Barlow
+   LAYOUT: map fills screen; panel left on desktop, bottom sheet on phone */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#16161a);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#5c5c66,#a6a6b0);--line:light-dark(#e3e3e8,#2c2c33);--red:#e3001b;--soft:light-dark(#f5f5f7,#202026);
+ --g4:#15803d;--g3:#6cc04a;--g2:#f59e0b;--g1:#dc2626;--gf:#2563eb}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+#map{position:fixed;inset:0;z-index:0;background:#eceae6}
+.panel{position:fixed;z-index:500;left:16px;top:16px;width:390px;max-height:calc(100% - 32px);overflow:auto;background:var(--bg);border-radius:14px;box-shadow:0 6px 28px rgba(0,0,0,.22);padding:16px}
+.brand{display:flex;align-items:center;gap:10px;margin:0 0 12px}
+.brand h1{font-size:22px;line-height:1.05;margin:0;font-weight:700}
+.xxx{display:flex;flex-direction:column;gap:3px}
+.xxx i{display:block;width:9px;height:9px;background:var(--red);transform:rotate(45deg)}
+.field{position:relative;display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.dot{flex:none;width:14px;height:14px;border-radius:50%;border:3px solid var(--ink)}
+.dot.b{background:var(--red);border-color:var(--red);border-radius:3px}
+input[type=text]{flex:1;font:inherit;font-size:16px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--ink);min-height:44px}
+input[type=text]:focus{outline:2px solid var(--red);outline-offset:1px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 14px;background:var(--soft);color:var(--ink);font-weight:600}
+button:focus-visible,input[type=range]:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.icon{width:44px;padding:0;flex:none}
+.sugg{position:absolute;left:22px;right:52px;top:46px;z-index:10;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,.18);list-style:none;margin:0;padding:4px;display:none}
+.sugg li{padding:9px 10px;border-radius:8px;cursor:pointer}
+.sugg li:hover,.sugg li.on{background:var(--soft)}
+.sugg small{display:block;color:var(--mute);font-size:13px}
+.pref{margin:6px 0 12px}
+.pref label{display:flex;justify-content:space-between;font-size:14px;color:var(--mute);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--g4);height:32px;margin:0}
+.hint{color:var(--mute);font-size:14px;margin:0}
+.res{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.big{font-size:34px;font-weight:700;line-height:1;white-space:nowrap}
+.big span{font-size:18px;font-weight:500;color:var(--mute);margin-left:4px}
+.big em{font-style:normal;font-size:18px;font-weight:500;color:var(--mute);margin-left:10px}
+.bar{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:10px 0 6px;background:var(--line)}
+.bar i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute)}
+.legend span::before{content:"";display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;background:var(--c);vertical-align:-1px}
+.warn{list-style:none;margin:10px 0 0;padding:0;font-size:14px}
+.warn li{padding:3px 0 3px 22px;position:relative}
+.warn li::before{content:"!";position:absolute;left:0;top:4px;width:16px;height:16px;border-radius:50%;background:var(--g2);color:#fff;font-size:11px;font-weight:700;text-align:center;line-height:16px}
+.warn li.ok::before{content:"✓";background:var(--g4)}
+.opts{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.opt{display:block;text-align:left;background:var(--soft);padding:10px 12px;height:auto}
+.opt[aria-pressed=true]{outline:2px solid var(--ink)}
+.opt .t{display:flex;justify-content:space-between;gap:8px}
+.opt b{white-space:nowrap}
+.opt .bar{height:6px;margin:6px 0 2px}
+.opt small{color:var(--mute);font-weight:500;font-size:13px}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:5px;padding:1px 6px;margin-left:6px;background:var(--ink);color:var(--bg);vertical-align:1px}
+.badge.q{background:var(--g4);color:#fff}
+.err{color:var(--red);font-weight:600}
+details{margin-top:12px;font-size:14px;color:var(--mute)}
+summary{cursor:pointer;font-weight:600;color:var(--ink);min-height:32px;display:flex;align-items:center}
+details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;margin:8px 0}
+details dt{width:14px;height:14px;border-radius:3px;margin-top:3px}
+details dd{margin:0}
+.foot{font-size:13px;color:var(--mute);margin-top:12px}
+.foot a{color:inherit}
+.pin{width:22px;height:22px;border-radius:50%;background:#fff;border:5px solid #111;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.pin.b{background:var(--red);border-color:#fff;border-radius:5px;transform:rotate(45deg)}
+.me{width:18px;height:18px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.25)}
+.layers{position:fixed;z-index:500;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.layers button{background:var(--bg);box-shadow:0 2px 8px rgba(0,0,0,.2);font-size:14px}
+.layers button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.qstat{position:fixed;z-index:500;right:12px;top:64px;background:var(--bg);box-shadow:0 2px 8px rgba(0,0,0,.2);border-radius:10px;padding:8px 10px;font-size:13px;max-width:240px}
+.qstat .legend{color:var(--ink)}
+.qstat p{margin:4px 0 0;color:var(--mute)}
+.leaflet-control-attribution{font-size:11px}
+.grip{display:none}
+@media(max-width:700px){
+ .panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:62%;border-radius:16px 16px 0 0;padding:8px 14px calc(14px + env(safe-area-inset-bottom))}
+ .panel.min .hide-min{display:none}
+ .grip{display:block;width:100%;min-height:24px;background:transparent;padding:0}
+ .grip::before{content:"";display:block;margin:0 auto;width:44px;height:5px;border-radius:3px;background:var(--line)}
+ .brand{display:none}
+ .layers{top:calc(10px + env(safe-area-inset-top));left:12px}
+ .qstat{top:calc(62px + env(safe-area-inset-top));left:12px;right:auto}
+}
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Map of Amsterdam"></div>
+<div class="layers">
+  <button id="lyQ" aria-pressed="true" title="Colour streets by how good they are for cycling">Path quality</button>
+  <button id="lyBike" aria-pressed="false" title="CyclOSM bike map as background">Bike map</button>
+</div>
+<div class="qstat" id="qstat">
+  <div class="legend"><span style="--c:var(--g4)">Great</span><span style="--c:var(--g3)">Good</span><span style="--c:var(--g2)">Fair</span><span style="--c:var(--g1)">Poor</span><span style="--c:var(--gf)">Ferry</span></div>
+  <p id="qmsg">Zoom in to see path quality.</p>
+</div>
+<section class="panel" id="panel">
+  <button class="grip" id="grip" aria-label="Show or hide route panel"></button>
+  <div class="brand"><div class="xxx"><i></i><i></i><i></i></div><h1>Fiets Amsterdam</h1></div>
+  <div class="field"><span class="dot" aria-hidden="true"></span>
+    <input type="text" id="from" placeholder="Start, or tap the map" autocomplete="off" aria-label="Start">
+    <button class="icon" id="locate" title="Use my location" aria-label="Use my location">◎</button>
+    <ul class="sugg" id="fromS"></ul></div>
+  <div class="field"><span class="dot b" aria-hidden="true"></span>
+    <input type="text" id="to" placeholder="Destination" autocomplete="off" aria-label="Destination">
+    <button class="icon" id="swap" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
+    <ul class="sugg" id="toS"></ul></div>
+  <div class="pref hide-min">
+    <label for="w"><span>Shortest</span><span>Best paths</span></label>
+    <input type="range" id="w" min="0" max="4" step="1" value="2" aria-label="Trade-off between shortest route and best cycle paths">
+  </div>
+  <div id="out"><p class="hint">Search for a place or tap the map twice: the first tap sets the start, the second the destination. Drag the pins to adjust.</p></div>
+  <details class="hide-min"><summary>What makes a path good or bad?</summary>
+    <dl>
+      <dt style="background:var(--g4)"></dt><dd><b>Great:</b> a separate fietspad away from cars, or a fietsstraat where cars are guests, with a smooth surface.</dd>
+      <dt style="background:var(--g3)"></dt><dd><b>Good:</b> a bike track beside the road with a kerb or gap between you and traffic, or a quiet 30 km/h street.</dd>
+      <dt style="background:var(--g2)"></dt><dd><b>Fair:</b> a painted bike lane on the road, a street of unknown speed, or a path shared with pedestrians.</dd>
+      <dt style="background:var(--g1)"></dt><dd><b>Poor:</b> a busy road without bike facilities, tram tracks in the street, cobblestones, or an unpaved surface.</dd>
+      <dt style="background:var(--gf)"></dt><dd><b>Ferry:</b> the free GVB ferries over the IJ. The time includes about 5 minutes of waiting.</dd>
+    </dl>
+    Grades come from OpenStreetMap tags such as highway, cycleway, surface, maxspeed and tram rails. A street with a separate bike path beside it isn't drawn, because the path itself is.
+  </details>
+  <p class="foot hide-min">Routes by <a href="https://brouter.de/" target="_blank" rel="noopener">BRouter</a>, path data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> via Overpass, search by <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>.</p>
+</section>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const AMS = [52.3676, 4.9041];
+const BBOX = '4.70,52.25,5.10,52.45';
+const GC = {4:'#15803d', 3:'#6cc04a', 2:'#f59e0b', 1:'#dc2626', f:'#2563eb'};
+const GN = {4:'Great', 3:'Good', 2:'Fair', 1:'Poor', f:'Ferry'};
+const SPEED = 15 / 3.6;            // average city cycling speed, m/s
+const FERRY_WAIT = 300;            // seconds
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- path quality grading from OSM tags ---------- */
+const SIDES = ['cycleway','cycleway:both','cycleway:right','cycleway:left'];
+function grade(t){
+  const hw = t.highway || '', notes = [];
+  if (t.route === 'ferry') return {g:'f', notes};
+  const cy = SIDES.map(k => t[k]).filter(Boolean).join(' ');
+  const surf = t.surface || '', smooth = t.smoothness || '';
+  const speed = parseInt(t.maxspeed) || 0;
+  const tram = /tram/.test(t.embedded_rails || '') || t.railway === 'tram';
+  const designated = /designated/.test(t.bicycle || '');
+  const sep = hw === 'cycleway' || (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') || (hw === 'footway' && designated);
+  const street = t.cyclestreet === 'yes' || t.bicycle_road === 'yes';
+  const track = /(^|\s)(opposite_)?track/.test(cy);
+  const lane = /(^|\s)(opposite_)?lane/.test(cy);
+  const busy = /^(primary|secondary|trunk)/.test(hw), mid = /^tertiary/.test(hw);
+  let g;
+  if (sep) g = (hw === 'path' || hw === 'footway') && !designated ? 2 : 4;
+  else if (street) g = 4;
+  else if (track) g = 3;
+  else if (hw === 'living_street') g = 3;
+  else if (/^(residential|unclassified)$/.test(hw)) g = speed && speed <= 30 ? 3 : 2;
+  else if (lane) { g = busy ? 2 : (speed && speed <= 30 ? 3 : 2); notes.push('lane'); }
+  else if (busy) { g = 1; notes.push('busy'); }
+  else if (mid) { g = speed && speed <= 30 ? 2 : 1; if (g === 1) notes.push('busy'); }
+  else if (hw === 'pedestrian' || hw === 'footway') { g = 2; notes.push('walkers'); }
+  else g = 2;
+  if (/sett|cobblestone/.test(surf)) { g--; notes.push('cobbles'); }
+  else if (/gravel|dirt|ground|grass|sand|unpaved|compacted|earth|mud/.test(surf)) { g--; notes.push('unpaved'); }
+  else if (/^(bad|very_bad|horrible|very_horrible|impassable)$/.test(smooth)) { g--; notes.push('bumpy'); }
+  if (tram && !sep) { g = Math.min(g, 1); notes.push('tram'); }
+  return {g: Math.max(1, g), notes};
+}
+const parseTags = s => Object.fromEntries(String(s).split(/\s+/).filter(x => x.includes('=')).map(x => { const i = x.indexOf('='); return [x.slice(0,i), x.slice(i+1)]; }));
+const WARN = {tram:'on streets with tram tracks', cobbles:'on cobblestones', unpaved:'unpaved', bumpy:'on a bumpy surface', busy:'on busy roads without a bike lane', walkers:'shared with pedestrians', lane:'on painted bike lanes'};
+
+/* ---------- map ---------- */
+const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView(AMS, 13);
+L.control.zoom({position:'bottomright'}).addTo(map);
+const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
+const bike = L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', {subdomains:'abc', maxZoom:19, attribution:'CyclOSM | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
+let base = store.get('base') === 'bike' ? bike : plain;
+base.addTo(map);
+$('lyBike').setAttribute('aria-pressed', base === bike);
+$('lyBike').onclick = () => { map.removeLayer(base); base = base === bike ? plain : bike; base.addTo(map).bringToBack(); $('lyBike').setAttribute('aria-pressed', base === bike); store.set('base', base === bike ? 'bike' : 'plain'); };
+
+/* ---------- quality overlay from Overpass ---------- */
+const qLayer = L.layerGroup().addTo(map);
+const q = {on: store.get('qon') !== false, loaded:null, ctrl:null};
+const MINZ = 15;
+function qMsg(t){ $('qmsg').textContent = t; }
+async function loadQuality(){
+  if (!q.on) return;
+  if (map.getZoom() < MINZ) { qMsg('Zoom in to see path quality.'); return; }
+  const v = map.getBounds();
+  if (q.loaded && q.loaded.contains(v)) { qMsg('Streets coloured by cycling quality.'); return; }
+  const b = v.pad(0.4);
+  if (q.ctrl) q.ctrl.abort();
+  q.ctrl = new AbortController();
+  qMsg('Loading path quality…');
+  const bb = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
+  const query = `[out:json][timeout:25];(way["highway"~"^(cycleway|path|track|living_street|residential|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|pedestrian|service)$"](${bb});way["highway"="footway"]["bicycle"~"yes|designated"](${bb});way["route"="ferry"](${bb}););out tags geom;`;
+  try {
+    const r = await fetch('https://overpass-api.de/api/interpreter', {method:'POST', body:'data=' + encodeURIComponent(query), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:q.ctrl.signal});
+    if (r.status === 429 || r.status === 504) throw new Error('busy');
+    const j = await r.json();
+    qLayer.clearLayers();
+    const byG = {1:[], 2:[], 3:[], 4:[], f:[]};
+    for (const w of j.elements || []) {
+      const t = w.tags || {};
+      if (!w.geometry || t.bicycle === 'no' || t.bicycle === 'use_sidepath' || t.access === 'private') continue;
+      if (SIDES.some(k => t[k] === 'separate')) continue;
+      if (t.highway === 'service' && (/parking_aisle|driveway|drive-through/.test(t.service || '') || (!t.name && !t.bicycle))) continue;
+      byG[grade(t).g].push(w.geometry.map(p => [p.lat, p.lon]));
+    }
+    // draw worst first so good paths sit on top where they meet
+    for (const g of [1, 2, 3, 4, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: g === 4 || g === 'f' ? 4 : 3.5, opacity:.85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
+    q.loaded = b;
+    qMsg('Streets coloured by cycling quality.');
+  } catch(e) {
+    if (e.name === 'AbortError') return;
+    qMsg(e.message === 'busy' ? 'The path data server is busy. Move the map to try again.' : 'Path quality could not load. Move the map to try again.');
+  }
+}
+let qTimer;
+map.on('moveend', () => { clearTimeout(qTimer); qTimer = setTimeout(loadQuality, 400); });
+function setQ(on){ q.on = on; store.set('qon', on); $('lyQ').setAttribute('aria-pressed', on); $('qstat').style.display = on ? '' : 'none'; if (on) loadQuality(); else { qLayer.clearLayers(); q.loaded = null; } }
+$('lyQ').onclick = () => setQ(!q.on);
+
+/* ---------- points ---------- */
+const state = {from:null, to:null, w: store.get('w') ?? 2, pick:null, routes:[], req:0};
+const pins = {};
+const icon = cls => L.divIcon({className:'', html:`<div class="pin ${cls}"></div>`, iconSize:[22,22], iconAnchor:[11,11]});
+const routeLayer = L.layerGroup().addTo(map);
+const savePts = () => store.set('pts', {from: state.from, to: state.to});
+
+function setPoint(which, lat, lng, label){
+  state[which] = {lat, lng, label: label || `${lat.toFixed(5)}, ${lng.toFixed(5)}`};
+  $(which).value = state[which].label;
+  if (pins[which]) pins[which].setLatLng([lat, lng]);
+  else {
+    pins[which] = L.marker([lat, lng], {icon: icon(which === 'to' ? 'b' : ''), draggable:true, keyboard:false, zIndexOffset:1000}).addTo(map);
+    pins[which].on('dragend', e => { const p = e.target.getLatLng(); setPoint(which, p.lat, p.lng); reverse(which, p); route(); });
+  }
+  savePts();
+}
+map.on('click', e => { const which = state.from ? 'to' : 'from'; setPoint(which, e.latlng.lat, e.latlng.lng); reverse(which, e.latlng); route(); });
+
+async function reverse(which, ll){
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${ll.lat}&lon=${ll.lng}&limit=1`);
+    const f = ((await r.json()).features || [])[0];
+    if (f && state[which] && state[which].lat === ll.lat) { state[which].label = placeName(f.properties); $(which).value = state[which].label; savePts(); }
+  } catch(e) {}
+}
+const hn = p => p.street ? `${p.street}${p.housenumber ? ' ' + p.housenumber : ''}` : '';
+const placeName = p => p.name || hn(p) || p.city || 'Dropped pin';
+const placeSub = p => [p.name ? hn(p) : '', p.district || p.locality, p.city].filter((v,i,a) => v && a.indexOf(v) === i).join(', ');
+
+function hookSearch(which){
+  const inp = $(which), ul = $(which + 'S');
+  let timer, items = [], sel = -1, ctrl;
+  const close = () => { ul.style.display = 'none'; sel = -1; };
+  const pick = i => { const f = items[i]; if (!f) return; const [lng, lat] = f.geometry.coordinates; setPoint(which, lat, lng, placeName(f.properties)); close(); inp.blur(); if (!state.from || !state.to) map.setView([lat, lng], 15); route(); };
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    const qs = inp.value.trim();
+    if (qs.length < 3) return close();
+    timer = setTimeout(async () => {
+      try {
+        if (ctrl) ctrl.abort(); ctrl = new AbortController();
+        const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(qs)}&lat=${AMS[0]}&lon=${AMS[1]}&bbox=${BBOX}&limit=6`, {signal: ctrl.signal});
+        items = (await r.json()).features || [];
+        ul.innerHTML = items.length ? items.map((f,i) => `<li data-i="${i}">${esc(placeName(f.properties))}<small>${esc(placeSub(f.properties))}</small></li>`).join('') : '<li>No places found in Amsterdam</li>';
+        ul.style.display = 'block';
+      } catch(e) { if (e.name !== 'AbortError') { ul.innerHTML = '<li>Search is not reachable right now</li>'; ul.style.display = 'block'; } }
+    }, 300);
+  });
+  ul.addEventListener('mousedown', e => { const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
+  inp.addEventListener('keydown', e => {
+    const lis = ul.querySelectorAll('li[data-i]');
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && lis.length) { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + lis.length) % lis.length; lis.forEach((l,i) => l.classList.toggle('on', i === sel)); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(sel < 0 ? 0 : sel); }
+    else if (e.key === 'Escape') close();
+  });
+  inp.addEventListener('focus', () => inp.select());
+  inp.addEventListener('blur', () => setTimeout(close, 150));
+}
+hookSearch('from'); hookSearch('to');
+
+$('swap').onclick = () => {
+  const f = state.from, t = state.to;
+  for (const w of ['from','to']) { if (pins[w]) { map.removeLayer(pins[w]); delete pins[w]; } state[w] = null; $(w).value = ''; }
+  if (t) setPoint('from', t.lat, t.lng, t.label);
+  if (f) setPoint('to', f.lat, f.lng, f.label);
+  route();
+};
+
+let mePin;
+$('locate').onclick = () => {
+  if (!navigator.geolocation) return showMsg('Your browser does not share location here.');
+  $('locate').textContent = '…';
+  navigator.geolocation.getCurrentPosition(p => {
+    $('locate').textContent = '◎';
+    const {latitude:lat, longitude:lng} = p.coords;
+    if (mePin) mePin.setLatLng([lat,lng]); else mePin = L.marker([lat,lng], {icon: L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[18,18], iconAnchor:[9,9]}), interactive:false}).addTo(map);
+    setPoint('from', lat, lng, 'My location');
+    if (!state.to) map.setView([lat,lng], 15);
+    route();
+  }, () => { $('locate').textContent = '◎'; showMsg('Could not get your location. Allow location access, or type a start.'); }, {enableHighAccuracy:true, timeout:10000});
+};
+
+$('w').value = state.w;
+$('w').oninput = () => { state.w = +$('w').value; store.set('w', state.w); state.pick = null; draw(); render(); };
+const showMsg = (t, err) => { $('out').innerHTML = `<p class="${err ? 'err' : 'hint'}">${esc(t)}</p>`; };
+
+/* ---------- routing: several BRouter profiles, graded segment by segment ---------- */
+const CANDIDATES = [['fastbike',0], ['trekking',0], ['safety',0], ['trekking',1], ['safety',1]];
+async function fetchRoute(profile, alt){
+  const ll = `${state.from.lng.toFixed(6)},${state.from.lat.toFixed(6)}|${state.to.lng.toFixed(6)},${state.to.lat.toFixed(6)}`;
+  const r = await fetch(`https://brouter.de/brouter?lonlats=${ll}&profile=${profile}&alternativeidx=${alt}&format=geojson`);
+  if (!r.ok) throw new Error((await r.text()).slice(0, 140) || `HTTP ${r.status}`);
+  const f = (await r.json()).features[0], p = f.properties;
+  const msgs = p.messages || [], head = msgs[0] || [];
+  const iD = head.indexOf('Distance'), iT = head.indexOf('WayTags'), iLo = head.indexOf('Longitude'), iLa = head.indexOf('Latitude');
+  const coords = f.geometry.coordinates.map(c => [c[1], c[0]]);
+  const share = {1:0, 2:0, 3:0, 4:0, f:0}, warn = {};
+  const segs = [];
+  let ci = 0;
+  for (const m of msgs.slice(1)) {
+    const d = +m[iD] || 0, gr = grade(parseTags(m[iT] || ''));
+    share[gr.g] += d;
+    for (const n of gr.notes) warn[n] = (warn[n] || 0) + d;
+    // each message row ends at its point: find it on the line, searching forward
+    const lat = +m[iLa] / 1e6, lng = +m[iLo] / 1e6;
+    let best = ci, bd = Infinity;
+    for (let i = ci; i < coords.length; i++) { const dd = (coords[i][0]-lat)**2 + (coords[i][1]-lng)**2; if (dd < bd) { bd = dd; best = i; } if (dd < 1e-12) break; }
+    const last = segs[segs.length - 1];
+    if (last && last.g === gr.g) last.pts.push(...coords.slice(ci + 1, best + 1));
+    else segs.push({g: gr.g, pts: coords.slice(ci, best + 1)});
+    ci = best;
+  }
+  if (ci < coords.length - 1) segs.push({g: 2, pts: coords.slice(ci)});
+  const dist = +p['track-length'] || 0;
+  const ferries = segs.filter(s => s.g === 'f').length;
+  const ride = dist - share.f;
+  const time = ride / SPEED + share.f / 3 + ferries * FERRY_WAIT;
+  const graded = share[1] + share[2] + share[3] + share[4];
+  const good = graded > 0 ? (share[4] + share[3]) / graded : 0;
+  const score = graded > 0 ? (share[4]*4 + share[3]*3 + share[2]*2 + share[1]) / graded : 0; // 1..4
+  return {id:`${profile}${alt}`, dist, time, share, warn, segs, coords, ferries, good, score};
+}
+
+function choose(){
+  const R = state.routes; if (!R.length) return null;
+  if (state.pick && R.some(r => r.id === state.pick)) return R.find(r => r.id === state.pick);
+  const w = state.w / 4, tMin = Math.min(...R.map(r => r.time));
+  // cost: extra time vs. path badness; w=0 → shortest, w=1 → best paths
+  const cost = r => (1 - w) * (r.time / tMin) + w * (4.2 - r.score) * 1.5;
+  return R.reduce((a, b) => cost(b) < cost(a) ? b : a);
+}
+
+async function route(){
+  state.pick = null;
+  if (!state.from || !state.to) { routeLayer.clearLayers(); state.routes = []; return; }
+  const id = ++state.req;
+  state.routes = [];
+  showMsg('Finding bike routes…');
+  let fitted = false; const errs = [];
+  await Promise.all(CANDIDATES.map(([p, a]) => fetchRoute(p, a).then(r => {
+    if (id !== state.req) return;
+    if (state.routes.some(x => Math.abs(x.dist - r.dist) < Math.max(25, r.dist * 0.01) && Math.abs(x.score - r.score) < 0.05)) return;
+    state.routes.push(r); state.routes.sort((x,y) => x.time - y.time);
+    draw(); render();
+    if (!fitted) { fitted = true; fit(r); }
+  }).catch(e => errs.push(e))));
+  if (id === state.req && !state.routes.length) {
+    routeLayer.clearLayers();
+    const e = errs[0] || new Error('');
+    showMsg(/fetch|network|load/i.test(e.message) ? 'The route service is not reachable right now. Check your connection and try again.' : `No bike route found. ${e.message}`, true);
+  }
+}
+function fit(r){
+  const wide = innerWidth > 700;
+  map.fitBounds(L.latLngBounds(r.coords), {paddingTopLeft: wide ? [430, 40] : [30, 70], paddingBottomRight: wide ? [40, 40] : [30, Math.min($('panel').offsetHeight, innerHeight * .62) + 20]});
+}
+
+function draw(){
+  routeLayer.clearLayers();
+  const sel = choose();
+  state.routes.forEach(r => {
+    if (r === sel) return;
+    L.polyline(r.coords, {color:'#4b5563', weight:5, opacity:.45}).on('click', e => { L.DomEvent.stop(e); state.pick = r.id; draw(); render(); }).addTo(routeLayer);
+  });
+  if (!sel) return;
+  L.polyline(sel.coords, {color:'#111', weight:13, opacity:.9, interactive:false}).addTo(routeLayer);
+  L.polyline(sel.coords, {color:'#fff', weight:10, opacity:1, interactive:false}).addTo(routeLayer);
+  sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: GC[s.g], weight:7, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
+}
+
+const fmtT = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m}<span>min</span>` : `${Math.floor(m/60)}<span>h</span> ${m%60}<span>min</span>`; };
+const fmtD = m => m < 1000 ? `${Math.round(m/10)*10} m` : `${(m/1000).toFixed(1)} km`;
+const qbar = r => { const tot = Object.values(r.share).reduce((a,b) => a+b, 0) || 1; return `<div class="bar">${[4,3,2,1,'f'].map(g => `<i style="width:${r.share[g]/tot*100}%;background:${GC[g]}"></i>`).join('')}</div>`; };
+
+function render(){
+  const r = choose(); if (!r) return;
+  const R = state.routes;
+  const shortest = R[0], best = R.reduce((a,b) => b.score > a.score ? b : a);
+  const warns = Object.entries(r.warn).filter(([k,d]) => d >= 50 && k !== 'lane').sort((a,b) => b[1]-a[1]);
+  const label = x => [x === shortest ? '<span class="badge">Shortest</span>' : '', x === best && R.length > 1 ? '<span class="badge q">Best paths</span>' : ''].join('');
+  $('out').innerHTML = `<div class="res">
+    <div class="big">${fmtT(r.time)}<em>${fmtD(r.dist)} · ${Math.round(r.good*100)}% good paths</em></div>
+    ${qbar(r)}
+    <div class="legend">${[4,3,2,1,'f'].filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
+    <ul class="warn">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : '<li class="ok">No tram tracks, cobbles or busy roads found on this route</li>'}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}</ul>
+    ${R.length > 1 ? `<div class="opts hide-min">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% great or good paths${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''}</small></button>`).join('')}</div>` : ''}
+  </div>`;
+  $('out').querySelectorAll('.opt').forEach(b => b.onclick = () => { state.pick = b.dataset.id; draw(); render(); });
+}
+
+$('grip').onclick = () => $('panel').classList.toggle('min');
+
+const saved = store.get('pts');
+if (saved && saved.from) setPoint('from', saved.from.lat, saved.from.lng, saved.from.label);
+if (saved && saved.to) setPoint('to', saved.to.lat, saved.to.lng, saved.to.label);
+setQ(q.on);
+route();
+}
+</script>
+</body>
+</html>
