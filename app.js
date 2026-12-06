@@ -44,8 +44,12 @@ function grade(t, ctx = {}){
   const lane = /(^|\s)(opposite_)?lane/.test(cy);
   const busy = /^(primary|secondary|trunk)/.test(hw), mid = /^tertiary/.test(hw);
   let g, what;
-  if (t.bicycle === 'dismount') { g = 1; what = 'You have to walk your bike here'; notes.push('dismount'); }
-  else if (hw === 'cycleway') { g = 4; what = 'Separate bike path'; }
+  if (t.bicycle === 'dismount' || (t.bicycle === 'no' && hw !== 'cycleway')) { g = 1; what = 'No cycling here, you have to walk your bike'; notes.push('dismount'); }
+  else if (hw === 'cycleway') {
+    // tiles (paving stones) ride rougher than asphalt, which the city prefers for its main bike network
+    const tiles = /^paving_stones/.test(surf) && !/^(excellent|good)$/.test(smooth);
+    g = tiles && !green ? 3 : 4; what = tiles ? 'Separate bike path, paved with tiles' : 'Separate bike path';
+  }
   else if (carfree) { g = paved || green ? 4 : 3; what = 'Car-free path, shared with pedestrians'; }
   else if (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') { g = green ? 4 : 2; what = green ? 'Park path' : 'Path that is not a marked bike path'; }
   else if (street) { g = 4; what = 'Fietsstraat, cars are guests'; }
@@ -54,7 +58,7 @@ function grade(t, ctx = {}){
   else if (lane) { g = !busy && !mid && speed <= 30 ? 3 : 2; what = 'Painted bike lane on the road'; notes.push('lane'); }
   else if (/^(residential|unclassified)$/.test(hw)) { g = speed > 30 ? 2 : 3; what = g === 3 ? 'Quiet street, 30 km/h' : 'Street shared with cars at ' + speed + ' km/h'; } // nearly every Amsterdam street is 30 km/h since December 2023
   else if (busy) { g = 1; what = 'Main road without a bike lane'; notes.push('busy'); }
-  else if (mid) { g = speed && speed <= 30 ? 2 : 1; what = 'Through street without a bike lane'; if (g === 1) notes.push('busy'); }
+  else if (mid) { g = speed > 30 ? 1 : 2; what = 'Through street without a bike lane'; if (g === 1) notes.push('busy'); }
   else if (hw === 'pedestrian' || hw === 'footway') { g = 2; what = 'Pedestrian area'; notes.push('walkers'); }
   else if (hw === 'service') { g = 2; what = 'Service road'; }
   else { g = 2; what = 'Street'; }
@@ -509,7 +513,7 @@ function explain(r, ll){
   if (!best) return;
   const gr = best.gr, notes = gr.notes.map(n => NOTE[n]).filter(Boolean);
   const facts = [gr.surf, gr.width ? gr.width + ' m wide' : '', gr.speed ? gr.speed + ' km/h' : '', fmtD(best.d)].filter(Boolean).join(' · ');
-  L.popup({maxWidth:240}).setLatLng(ll).setContent(`<b class="g" style="background:${GC[gr.g]}">${GN[gr.g]}</b>${esc(gr.what)}<br>${notes.length ? '<b>Watch out:</b> ' + esc(notes.join(', ')) + '<br>' : ''}<span style="color:#666">${esc(facts)}</span>`).openOn(map);
+  L.popup({maxWidth:240}).setLatLng(ll).setContent(`<b class="g" style="background:${GC[gr.g]}">${GN[gr.g]}</b>${esc(gr.what)}<br>${notes.length ? '<b>Watch out:</b> ' + esc(notes.join(', ')) + '<br>' : ''}<span style="color:#666">${esc(facts)}</span><br><small style="color:#999">Map data: ${esc(Object.entries({...best.t, ...(best.osm || {})}).filter(([k]) => k !== 'reversedirection').map(([k, v]) => k + '=' + v).join(', ') || 'none')}</small>`).openOn(map);
 }
 
 const fmtT = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m}<span>min</span>` : `${Math.floor(m/60)}<span>h</span> ${m%60}<span>min</span>`; };
