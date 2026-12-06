@@ -13,8 +13,9 @@
    PICTURE: full-screen light map, streets coloured great to poor, route drawn on top
    COLOUR and TYPE: quality scale green/amber/red, ferry blue, UI in Amsterdam red and black; Barlow
    LAYOUT: map fills screen; panel left on desktop, bottom sheet on phone */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#16161a);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#5c5c66,#a6a6b0);--line:light-dark(#e3e3e8,#2c2c33);--red:#e3001b;--soft:light-dark(#f5f5f7,#202026);
- --g4:#15803d;--g3:#6cc04a;--g2:#f59e0b;--g1:#dc2626;--gf:#2563eb}
+:root{--bg:#fff;--ink:#111;--mute:#5c5c66;--line:#e3e3e8;--soft:#f5f5f7}
+@supports (color:light-dark(#fff,#000)){:root{color-scheme:light dark;--bg:light-dark(#fff,#16161a);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#5c5c66,#a6a6b0);--line:light-dark(#e3e3e8,#2c2c33);--soft:light-dark(#f5f5f7,#202026)}}
+:root{--red:#e3001b;--g4:#15803d;--g3:#6cc04a;--g2:#f59e0b;--g1:#dc2626;--gf:#2563eb}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
@@ -183,10 +184,15 @@ const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView(AMS, 13
 L.control.zoom({position:'bottomright'}).addTo(map);
 const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
 const bike = L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', {subdomains:'abc', maxZoom:19, attribution:'CyclOSM | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
 let base = store.get('base') === 'bike' ? bike : plain;
+const setBase = l => { map.removeLayer(base); base = l; base.addTo(map); base.bringToBack(); $('lyBike').setAttribute('aria-pressed', base === bike); };
+// if a map background fails to load, fall back to the next provider
+const chain = [plain, osm, bike];
+chain.forEach(l => { l._bad = 0; l._ok = 0; l.on('tileload', () => l._ok++); l.on('tileerror', () => { if (l !== base || l._ok || ++l._bad < 4) return; const next = chain.find(x => x !== l && !x._bad); if (next) setBase(next); }); });
 base.addTo(map);
 $('lyBike').setAttribute('aria-pressed', base === bike);
-$('lyBike').onclick = () => { map.removeLayer(base); base = base === bike ? plain : bike; base.addTo(map).bringToBack(); $('lyBike').setAttribute('aria-pressed', base === bike); store.set('base', base === bike ? 'bike' : 'plain'); };
+$('lyBike').onclick = () => { setBase(base === bike ? plain : bike); store.set('base', base === bike ? 'bike' : 'plain'); };
 
 /* ---------- quality overlay from Overpass ---------- */
 const qLayer = L.layerGroup().addTo(map);
