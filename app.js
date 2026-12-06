@@ -6,6 +6,7 @@ const GN = {5:'Top', 4:'Great', 3:'Good', 2:'Fair', 1:'Poor', f:'Ferry'};
 const LEVELS = [5, 4, 3, 2, 1, 'f'];
 const SPEED = 15 / 3.6;            // average city cycling speed, m/s
 const FERRY_WAIT = 300;            // seconds
+const LIGHT_WAIT = 20;             // average seconds lost per traffic light
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = {get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
@@ -32,7 +33,7 @@ function grade(t, ctx = {}){
   const speed = parseInt(t.maxspeed) || 0;
   const cls = k => parseInt(t['estimated_' + k + '_class']) || 0;   // BRouter's estimates of green, water and traffic noise around a way
   const tram = ctx.tram || /tram|yes/.test(t.embedded_rails || '') || t.railway === 'tram';
-  const green = ctx.green || cls('forest') >= 3, water = cls('river') >= 3;
+  const green = ctx.green || cls('forest') >= 2, water = cls('river') >= 3;
   const signed = ctx.route || ['icn','ncn','rcn','lcn'].some(n => t['route_bicycle_' + n] === 'yes' || t[n] === 'yes');
   const noisy = ctx.mainNear || cls('noise') >= 2;
   const bikeOk = /yes|designated|permissive/.test(t.bicycle || '');
@@ -45,8 +46,8 @@ function grade(t, ctx = {}){
   let g, what;
   if (t.bicycle === 'dismount') { g = 1; what = 'You have to walk your bike here'; notes.push('dismount'); }
   else if (hw === 'cycleway') { g = 4; what = 'Separate bike path'; }
-  else if (carfree) { g = paved ? 4 : 3; what = 'Car-free path, shared with pedestrians'; }
-  else if (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') { g = 2; what = 'Path that is not a marked bike path'; }
+  else if (carfree) { g = paved || green ? 4 : 3; what = 'Car-free path, shared with pedestrians'; }
+  else if (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') { g = green ? 4 : 2; what = green ? 'Park path' : 'Path that is not a marked bike path'; }
   else if (street) { g = 4; what = 'Fietsstraat, cars are guests'; }
   else if (track) { g = 3; what = 'Bike track beside the road'; }
   else if (hw === 'living_street') { g = 3; what = 'Woonerf with walking-pace traffic'; }
@@ -62,15 +63,21 @@ function grade(t, ctx = {}){
   else if (/^(bad|very_bad|horrible|very_horrible|impassable)$/.test(smooth)) { g--; notes.push('bumpy'); }
   if (tram && !carfree && !track) { g = lane ? Math.min(g, 2) : 1; notes.push('tram'); }
   // top routes: car-free and comfortable, away from traffic, and somewhere you would choose to ride
-  if (g === 4 && !noisy) {
-    const why = green ? 'through a park' : water ? 'along the water' : signed ? 'on a signed bike route' : (parseFloat(t.width) >= 3.5 ? 'extra wide' : '');
+  // width, where the map has it: one-way paths from 2.5 m and two-way paths from 3.5 m are roomy, under 1.7 m and 2.4 m is tight
+  const width = parseFloat(t.width || t['cycleway:width'] || '') || 0, oneway = t.oneway === 'yes';
+  const pathLike = hw === 'cycleway' || carfree;
+  const wide = pathLike && width >= (oneway ? 2.5 : 3.5), narrow = pathLike && width > 0 && width < (oneway ? 1.7 : 2.4);
+  if (narrow && g >= 3) { g--; notes.push('narrow'); }
+  // top routes: car-free and comfortable, and somewhere you would choose to ride. Parks and bike highways count along their whole length
+  if (g === 4) {
+    const why = green ? 'through a park' : ctx.highway ? 'on a bike highway' : noisy ? '' : water ? 'along the water' : signed ? 'on a signed bike route' : wide ? 'extra wide' : '';
     if (why) { g = 5; what += ', ' + why; }
   }
-  return {g: Math.max(1, g), notes, what, speed, surf: surf.replace(/_/g, ' ')};
+  return {g: Math.max(1, g), notes, what, speed, width, surf: surf.replace(/_/g, ' ')};
 }
 const parseTags = s => Object.fromEntries(String(s).split(/\s+/).filter(x => x.includes('=')).map(x => { const i = x.indexOf('='); return [x.slice(0,i), x.slice(i+1)]; }));
-const WARN = {tram:'on streets with tram tracks', cobbles:'on cobblestones', unpaved:'unpaved', bumpy:'on a bumpy surface', busy:'on busy roads without a bike lane', walkers:'shared with pedestrians', lane:'on painted bike lanes', dismount:'where you have to walk', steps:'of stairs'};
-const NOTE = {tram:'tram tracks in the street', cobbles:'cobblestones', unpaved:'unpaved', bumpy:'bumpy surface', busy:'busy traffic', walkers:'pedestrians', dismount:'walk your bike', steps:'stairs'};
+const WARN = {tram:'on streets with tram tracks', cobbles:'on cobblestones', unpaved:'unpaved', bumpy:'on a bumpy surface', busy:'on busy roads without a bike lane', walkers:'shared with pedestrians', lane:'on painted bike lanes', narrow:'on narrow bike paths', dismount:'where you have to walk', steps:'of stairs'};
+const NOTE = {tram:'tram tracks in the street', cobbles:'cobblestones', unpaved:'unpaved', bumpy:'bumpy surface', busy:'busy traffic', walkers:'pedestrians', narrow:'narrow path', dismount:'walk your bike', steps:'stairs'};
 
 /* ---------- Overpass (OpenStreetMap data) with a second server as backup ---------- */
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -184,17 +191,19 @@ function drawQuality(){
   if (!q.ways) return;
   qLayer.clearLayers();
   const byG = {1:[], 2:[], 3:[], 4:[], 5:[], f:[]};
-  for (const w of q.ways) byG[grade(w.t, {tram: w.road && alongTram(w.pts), green: w.green, route: w.route, mainNear: w.mainNear}).g].push(w.pts);
+  for (const w of q.ways) byG[grade(w.t, {tram: w.road && alongTram(w.pts), green: w.green, route: w.route, highway: w.highway, mainNear: w.mainNear}).g].push(w.pts);
   const thin = q.level < 2;
   // draw worst first so the best paths sit on top where they meet
   for (const g of [1, 2, 3, 4, 5, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: g === 5 ? (thin ? 4.5 : 6) : thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity: g === 5 ? 1 : .85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
+  // traffic lights as small dark dots
+  for (const p of q.lights || []) L.circleMarker(p, {radius:3, color:'#fff', weight:1, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(qLayer);
 }
 async function loadQuality(){
   if (!q.on) return;
   const z = map.getZoom();
   if (z < MINZ) { qMsg('Zoom in to see path quality.'); return; }
   const level = z >= FULLZ ? 2 : 1, v = map.getBounds();
-  const done = () => qMsg(level === 2 || q.level === 2 ? 'Every street coloured by cycling quality. Thick dark green lines are the top routes.' : 'Bike paths and main roads. Zoom in for every street.');
+  const done = () => qMsg(level === 2 || q.level === 2 ? 'Thick dark green lines are the top routes. Black dots are traffic lights.' : 'Bike paths and main roads. Zoom in for every street.');
   if (q.loaded && q.loaded.contains(v) && q.level >= level) return done();
   const b = v.pad(level === 2 ? 0.4 : 0.15);
   if (q.ctrl) q.ctrl.abort();
@@ -202,15 +211,17 @@ async function loadQuality(){
   qMsg('Loading path quality…');
   const bb = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
   const kinds = level === 2 ? 'cycleway|path|track|living_street|residential|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|pedestrian|service' : 'cycleway|pedestrian|tertiary|secondary|primary';
-  const query = `[out:json][timeout:30];(way["highway"~"^(${kinds})$"](${bb});${level === 2 ? `way["highway"="footway"]["bicycle"~"yes|designated"](${bb});` : ''}way["route"="ferry"](${bb}););out tags geom;(way["leisure"~"^(park|nature_reserve)$"](${bb});relation["leisure"~"^(park|nature_reserve)$"](${bb});way["landuse"~"^(forest|recreation_ground|village_green)$"](${bb});relation["landuse"~"^(forest|recreation_ground)$"](${bb}););out geom;relation["route"="bicycle"](${bb});way(r)(${bb});out ids;`;
+  const query = `[out:json][timeout:30];(way["highway"~"^(${kinds})$"](${bb});${level === 2 ? `way["highway"="footway"]["bicycle"~"yes|designated"](${bb});` : ''}way["route"="ferry"](${bb}););out tags geom;(way["leisure"~"^(park|nature_reserve)$"](${bb});relation["leisure"~"^(park|nature_reserve)$"](${bb});way["landuse"~"^(forest|recreation_ground|village_green)$"](${bb});relation["landuse"~"^(forest|recreation_ground)$"](${bb}););out geom;relation["route"="bicycle"](${bb});way(r)(${bb});out ids;relation["route"="bicycle"]["cycle_highway"="yes"](${bb});way(r)(${bb});out ids bb;${level === 2 ? `node["highway"="traffic_signals"](${bb});out;` : ''}`;
   try {
     const j = await overpass(query, ctrl.signal);
     if (ctrl !== q.ctrl) return;
     q.ways = [];
-    const parks = [], onRoute = new Set(), main = makeGrid();
+    const parks = [], onRoute = new Set(), onHighway = new Set(), main = makeGrid();
+    q.lights = [];
     for (const w of j.elements || []) {
       const t = w.tags;
-      if (!t) { if (w.type === 'way') onRoute.add(w.id); continue; }          // id-only rows: ways that belong to a signed bike route
+      if (w.type === 'node') { if (t && t.highway === 'traffic_signals') q.lights.push([w.lat, w.lon]); continue; }
+      if (!t) { if (w.type === 'way') (w.bounds ? onHighway : onRoute).add(w.id); continue; } // id-only rows: ways on a signed bike route, with bounds: on a bike highway
       if (!t.highway && t.route !== 'ferry') { parks.push(...ringsOf(w)); continue; } // park outlines
       if (w.type !== 'way' || !w.geometry) continue;
       const pts = w.geometry.map(p => [p.lat, p.lon]);
@@ -220,7 +231,7 @@ async function loadQuality(){
       if (t.highway === 'service' && (/parking_aisle|driveway|drive-through/.test(t.service || '') || (!t.name && !t.bicycle))) continue;
       q.ways.push({id: w.id, t, pts, road: !/^(cycleway|path|track|footway|pedestrian)$/.test(t.highway || '')});
     }
-    for (const w of q.ways) { w.route = onRoute.has(w.id); if (!w.road) { w.green = inPark(w.pts, parks); w.mainNear = main.share(w.pts, 18) >= 0.5; } }
+    for (const w of q.ways) { w.route = onRoute.has(w.id); w.highway = onHighway.has(w.id); if (!w.road) { w.green = inPark(w.pts, parks); w.mainNear = main.share(w.pts, 18) >= 0.5; } }
     q.loaded = b; q.level = level;
     drawQuality(); done();
     if (!tram.ready) loadTram().then(() => { if (tram.ready) drawQuality(); });
@@ -356,7 +367,7 @@ const showMsg = (t, err) => { $('out').innerHTML = `<p class="${err ? 'err' : 'h
 /* ---------- routing: several BRouter profiles, graded part by part ---------- */
 // Our own routing profile (fiets.brf) is uploaded to BRouter once per visit: it values park paths, water, quiet and signed
 // bike routes, and avoids tram rails, cobbles and main roads without a bike track. Two strengths: comfort and scenic.
-const BRF_V = 1;
+const BRF_V = 2;
 const custom = {ids:null, wait:null};
 function loadProfiles(){
   if (custom.wait) return custom.wait;
@@ -377,27 +388,29 @@ async function fetchRoute(profile, alt, kind = profile){
   if (!r.ok) throw new Error((await r.text()).slice(0, 140) || `HTTP ${r.status}`);
   const f = (await r.json()).features[0], p = f.properties;
   const msgs = p.messages || [], head = msgs[0] || [];
-  const iD = head.indexOf('Distance'), iT = head.indexOf('WayTags'), iLo = head.indexOf('Longitude'), iLa = head.indexOf('Latitude');
+  const iD = head.indexOf('Distance'), iT = head.indexOf('WayTags'), iN = head.indexOf('NodeTags'), iLo = head.indexOf('Longitude'), iLa = head.indexOf('Latitude');
   const coords = f.geometry.coordinates.map(c => [c[1], c[0]]);
-  const parts = [];
+  const parts = [], lights = [];
   let ci = 0;
   for (const m of msgs.slice(1)) {
     // each message row ends at its point: find it on the line, searching forward
     const lat = +m[iLa] / 1e6, lng = +m[iLo] / 1e6;
     let best = ci, bd = Infinity;
     for (let i = ci; i < coords.length; i++) { const dd = (coords[i][0]-lat)**2 + (coords[i][1]-lng)**2; if (dd < bd) { bd = dd; best = i; } if (dd < 1e-12) break; }
-    parts.push({t: parseTags(m[iT] || ''), d: +m[iD] || 0, pts: coords.slice(ci, best + 1)});
+    parts.push({t: parseTags(m[iT] || ''), d: +m[iD] || 0, pts: coords.slice(ci, best + 1), i0: ci, i1: best});
+    // traffic lights sit on the node that ends a row; lights within 40 m of each other are one junction
+    if (iN >= 0 && /traffic_signals/.test(m[iN] || '') && !lights.some(l => dist(l, coords[best]) < 40)) lights.push(coords[best]);
     ci = best;
   }
-  if (ci < coords.length - 1) { const pts = coords.slice(ci); parts.push({t:{}, d: lineLen(pts), pts}); }
+  if (ci < coords.length - 1) { const pts = coords.slice(ci); parts.push({t:{}, d: lineLen(pts), pts, i0: ci, i1: coords.length - 1}); }
   const cum = [0]; for (let i = 1; i < coords.length; i++) cum.push(cum[i-1] + dist(coords[i-1], coords[i]));
-  return summarize({id:`${kind}${alt}`, kind, dist: +p['track-length'] || cum[cum.length-1], coords, cum, parts});
+  return summarize({id:`${kind}${alt}`, kind, lights, dist: +p['track-length'] || cum[cum.length-1], coords, cum, parts});
 }
 // (re)grade a route from its parts; called again once the tram tracks are known
 function summarize(r){
   const share = {1:0, 2:0, 3:0, 4:0, 5:0, f:0}, warn = {}, segs = [];
   for (const pt of r.parts) {
-    const gr = pt.gr = grade(pt.t, {tram: alongTram(pt.pts)});
+    const gr = pt.gr = grade(pt.osm ? {...pt.t, ...pt.osm} : pt.t, {tram: alongTram(pt.pts), highway: pt.chw});
     share[gr.g] += pt.d;
     for (const n of gr.notes) warn[n] = (warn[n] || 0) + pt.d;
     const last = segs[segs.length - 1];
@@ -405,7 +418,7 @@ function summarize(r){
   }
   const ferries = segs.filter(s => s.g === 'f').length;
   const graded = share[1] + share[2] + share[3] + share[4] + share[5];
-  r.time = (r.dist - share.f) / SPEED + share.f / 3 + ferries * FERRY_WAIT;
+  r.time = (r.dist - share.f) / SPEED + share.f / 3 + ferries * FERRY_WAIT + r.lights.length * LIGHT_WAIT;
   r.good = graded > 0 ? (share[5] + share[4] + share[3]) / graded : 0;
   r.top = graded > 0 ? share[5] / graded : 0;
   r.score = graded > 0 ? (share[5]*5 + share[4]*4 + share[3]*3 + share[2]*2 + share[1]) / graded : 0; // 1..5
@@ -464,6 +477,7 @@ function draw(){
   L.polyline(sel.coords, {color:'#111', weight:13, opacity:.9, interactive:false}).addTo(routeLayer);
   L.polyline(sel.coords, {color:'#fff', weight:10, opacity:1, interactive:false}).addTo(routeLayer);
   sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: GC[s.g], weight:7, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
+  for (const p of sel.lights) L.circleMarker(p, {radius:4, color:'#fff', weight:1.5, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(routeLayer);
   // invisible wide line on top: tap the route to see why a part got its grade
   L.polyline(sel.coords, {color:'#000', weight:24, opacity:0.01}).on('click', e => { L.DomEvent.stop(e); explain(sel, e.latlng); }).addTo(routeLayer);
 }
@@ -473,7 +487,7 @@ function explain(r, ll){
   for (const pt of r.parts) for (let i = 1; i < pt.pts.length; i++) { const d = segDist(p, pt.pts[i-1], pt.pts[i]); if (d < bd) { bd = d; best = pt; } }
   if (!best) return;
   const gr = best.gr, notes = gr.notes.map(n => NOTE[n]).filter(Boolean);
-  const facts = [gr.surf, gr.speed ? gr.speed + ' km/h' : '', fmtD(best.d)].filter(Boolean).join(' · ');
+  const facts = [gr.surf, gr.width ? gr.width + ' m wide' : '', gr.speed ? gr.speed + ' km/h' : '', fmtD(best.d)].filter(Boolean).join(' · ');
   L.popup({maxWidth:240}).setLatLng(ll).setContent(`<b class="g" style="background:${GC[gr.g]}">${GN[gr.g]}</b>${esc(gr.what)}<br>${notes.length ? '<b>Watch out:</b> ' + esc(notes.join(', ')) + '<br>' : ''}<span style="color:#666">${esc(facts)}</span>`).openOn(map);
 }
 
@@ -489,12 +503,13 @@ function render(){
   const label = x => [x === shortest ? '<span class="badge">Shortest</span>' : '', x === best && R.length > 1 ? '<span class="badge q">Best paths</span>' : ''].join('');
   $('out').innerHTML = `<div class="res">
     <div class="big hide-ride">${fmtT(r.time)}<em>${fmtD(r.dist)} · ${Math.round(r.good*100)}% good paths</em></div>
+    <p class="lights hide-ride">${r.lights.length ? `${r.lights.length} traffic light${r.lights.length > 1 ? 's' : ''} on the way, about ${Math.max(1, Math.round(r.lights.length * LIGHT_WAIT / 60))} min of waiting included` : 'No traffic lights on the way'}</p>
     ${qbar(r)}
     <div class="legend">${LEVELS.filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
     <ul class="warn hide-ride">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : `<li class="ok">No ${tram.ready ? 'tram tracks, ' : ''}cobbles or busy roads found on this route</li>`}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}${parksHtml(r)}</ul>
     <div class="acts hide-ride"><button class="go" id="go">Start ride</button><button id="share">Share</button></div>
     ${stepsHtml(r)}
-    ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${esc(KIND[x.kind] || 'Route')} · ${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% good or better${x.top >= 0.05 ? ` · ${Math.round(x.top*100)}% top routes` : ''}${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''}</small></button>`).join('')}</div>` : ''}
+    ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${esc(KIND[x.kind] || 'Route')} · ${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% good or better${x.top >= 0.05 ? ` · ${Math.round(x.top*100)}% top routes` : ''}${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''} · ${x.lights.length} light${x.lights.length === 1 ? '' : 's'}</small></button>`).join('')}</div>` : ''}
   </div>`;
   $('out').querySelectorAll('.opt').forEach(b => b.onclick = () => { state.pick = b.dataset.id; draw(); render(); });
   $('go').onclick = startRide;
@@ -514,19 +529,42 @@ async function loadExtras(r){
   const line = r.coords.filter((c, i) => i % step === 0 || i === r.coords.length - 1).map(c => c[0].toFixed(5) + ',' + c[1].toFixed(5)).join(',');
   const end = r.coords[r.coords.length - 1];
   try {
-    const j = await overpass(`[out:json][timeout:25];(way(around:25,${line})["highway"]["name"];nwr(around:300,${end[0].toFixed(5)},${end[1].toFixed(5)})["amenity"="bicycle_parking"];);out tags center geom;`);
-    const segs = [], parks = [];
+    const j = await overpass(`[out:json][timeout:25];(way(around:25,${line})["highway"];nwr(around:300,${end[0].toFixed(5)},${end[1].toFixed(5)})["amenity"="bicycle_parking"];);out tags center geom;relation["route"="bicycle"]["cycle_highway"="yes"](around:25,${line});way(r)(around:25,${line});out ids;`);
+    const segs = [], parks = [], chw = new Set();
     for (const e of j.elements || []) {
-      const t = e.tags || {};
+      if (!e.tags) { chw.add(e.id); continue; }
+      const t = e.tags;
       if (t.amenity === 'bicycle_parking') { const c = e.type === 'node' ? [e.lat, e.lon] : e.center ? [e.center.lat, e.center.lon] : null; if (c) parks.push({c, t, cap: parseInt(t.capacity) || 0, d: dist(c, end)}); continue; }
       const g = e.geometry || [];
-      for (let i = 1; i < g.length; i++) segs.push({a:[g[i-1].lat, g[i-1].lon], b:[g[i].lat, g[i].lon], name: t.name});
+      for (let i = 1; i < g.length; i++) segs.push({a:[g[i-1].lat, g[i-1].lon], b:[g[i].lat, g[i].lon], name: t.name, id: e.id, t});
     }
-    r.steps = buildSteps(r, segs);
+    r.steps = buildSteps(r, segs.filter(x => x.name));
+    matchWays(r, segs, chw); summarize(r);
     r.parks = parks.filter(p => p.t.access !== 'private' && (p.cap >= 20 || p.t.name || /building|shed/.test(p.t.bicycle_parking || ''))).sort((a, b) => b.cap - a.cap).slice(0, 8);
     r.extras = 'done';
-  } catch(e) { r.extras = null; return; }
-  if (choose() === r) { render(); drawParks(r); if (ride.on) rideTick(); }
+  } catch(e) { console.warn('extras', e); r.extras = null; return; }
+  if (state.routes.includes(r)) { draw(); render(); if (ride.on) rideTick(); }
+}
+// find the map's own way under each part of the route, to learn its width and whether it is a bike highway
+function matchWays(r, segs, chw){
+  const C = r.coords, hit = [];
+  for (let i = 1; i < C.length; i++) {
+    const mid = [(C[i-1][0] + C[i][0]) / 2, (C[i-1][1] + C[i][1]) / 2], br = bearing(C[i-1], C[i]);
+    let best = null, bd = 6;
+    for (const s of segs) { const d = segDist(mid, s.a, s.b); if (d < bd) { const a = Math.abs(angDiff(br, bearing(s.a, s.b))); if (a < 35 || a > 145) { bd = d; best = s; } } }
+    hit.push(best);
+  }
+  for (const pt of r.parts) {
+    const count = new Map();
+    for (let i = pt.i0; i < pt.i1; i++) { const m = hit[i]; if (m) { const c = count.get(m.id) || {n:0, m}; c.n++; count.set(m.id, c); } }
+    let best = null;
+    for (const c of count.values()) if (!best || c.n > best.n) best = c;
+    if (!best || best.n * 2 < pt.i1 - pt.i0) continue;
+    const top = best.m;
+    pt.chw = chw.has(top.id);
+    pt.osm = {};
+    for (const k of ['width', 'cycleway:width', 'oneway']) if (top.t[k]) pt.osm[k] = top.t[k];
+  }
 }
 function buildSteps(r, segs){
   const C = r.coords, names = [];
