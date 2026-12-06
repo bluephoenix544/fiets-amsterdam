@@ -57,7 +57,7 @@ assign correctMisplacedViaPointsDistance = 400 # %correctMisplacedViaPointsDista
 
 assign processUnusedTags            = false # %processUnusedTags% | Set true to output unused tags in data tab | boolean
 
-assign pleasant = 1.0   # 0 = only comfort, 1 = also prefer green, water and quiet
+assign pleasant = 1.0   # 0 = only comfort, 1 = strongly prefer car-free paths
 assign unpavedPenalty = 1.0 # %unpavedPenalty% | Extra penalty multiplier applied to the non-probablyGood cost of track/road/path/footway ways depending on tracktype grade | number
 
 ---context:way   # following code refers to way-tags
@@ -281,24 +281,9 @@ assign isfietsstraat = or bicycle_road=yes cyclestreet=yes
 assign ispavedpath = or surface=asphalt|concrete|paved|paving_stones smoothness=excellent|good
 assign iscobbled = surface=sett|cobblestone
 
-assign nogreen_penalty
-     switch estimated_forest_class=     0.30
-     switch estimated_forest_class=1    0.25
-     switch estimated_forest_class=2    0.20
-     switch estimated_forest_class=3    0.10 0
-
-assign nowater_penalty
-     switch estimated_river_class=      0.30
-     switch estimated_river_class=1|2   0.20
-     switch estimated_river_class=3     0.10 0
-
-assign fietsnoise_penalty
-     switch estimated_noise_class=      0
-     switch estimated_noise_class=1     0.10
-     switch estimated_noise_class=2     0.30
-     switch estimated_noise_class=3     0.50 0.80
-
-assign env_penalty = multiply pleasant ( add fietsnoise_penalty ( min nogreen_penalty nowater_penalty ) )
+# pleasant: how much extra a street with cars costs compared with a car-free path or fietsstraat
+assign iscarfree = or highway=cycleway|pedestrian|path|track|footway isfietsstraat
+assign env_penalty = if iscarfree then 0 else multiply pleasant 0.35
 
 assign tram_penalty = if ( and embedded_rails=tram|yes not hastrack ) then 0.8 else 0
 assign cobble_penalty = if iscobbled then 0.6 else 0

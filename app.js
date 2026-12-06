@@ -51,8 +51,8 @@ function grade(t, ctx = {}){
   else if (street) { g = 4; what = 'Fietsstraat, cars are guests'; }
   else if (track) { g = 3; what = 'Bike track beside the road'; }
   else if (hw === 'living_street') { g = 3; what = 'Woonerf with walking-pace traffic'; }
-  else if (lane) { g = !busy && speed && speed <= 30 ? 3 : 2; what = 'Painted bike lane on the road'; notes.push('lane'); }
-  else if (/^(residential|unclassified)$/.test(hw)) { g = speed && speed <= 30 ? 3 : 2; what = g === 3 ? 'Quiet 30 km/h street' : 'Street shared with cars'; }
+  else if (lane) { g = !busy && !mid && speed <= 30 ? 3 : 2; what = 'Painted bike lane on the road'; notes.push('lane'); }
+  else if (/^(residential|unclassified)$/.test(hw)) { g = speed > 30 ? 2 : 3; what = g === 3 ? 'Quiet street, 30 km/h' : 'Street shared with cars at ' + speed + ' km/h'; } // nearly every Amsterdam street is 30 km/h since December 2023
   else if (busy) { g = 1; what = 'Main road without a bike lane'; notes.push('busy'); }
   else if (mid) { g = speed && speed <= 30 ? 2 : 1; what = 'Through street without a bike lane'; if (g === 1) notes.push('busy'); }
   else if (hw === 'pedestrian' || hw === 'footway') { g = 2; what = 'Pedestrian area'; notes.push('walkers'); }
@@ -133,6 +133,25 @@ function loadTram(){
 // true when most of the line runs along the rails (crossing a tram line does not count)
 const alongTram = pts => tram.ready && pts.length > 1 && lineLen(pts) >= 30 && tram.grid.share(pts, 4) >= 0.6;
 
+/* ---------- city context, loaded once: park outlines, main roads and bike highways. BRouter's route data lacks these ---------- */
+const CITY_BB = '52.27,4.72,52.44,5.05';
+const city = {ready:false, wait:null, parks:[], main:makeGrid(), chw:makeGrid()};
+function loadCity(){
+  if (city.wait) return city.wait;
+  city.wait = overpass(`[out:json][timeout:60];way["highway"~"^(primary|secondary|trunk)(_link)?$"](${CITY_BB});out tags geom;(way["leisure"~"^(park|nature_reserve)$"](${CITY_BB});relation["leisure"~"^(park|nature_reserve)$"](${CITY_BB});way["landuse"~"^(forest|recreation_ground|village_green)$"](${CITY_BB});relation["landuse"~"^(forest|recreation_ground)$"](${CITY_BB}););out geom;relation["route"="bicycle"]["cycle_highway"="yes"](${CITY_BB});way(r)(${CITY_BB});out ids geom;`).then(j => {
+    for (const e of j.elements || []) {
+      const t = e.tags;
+      if (t && !t.highway) { city.parks.push(...ringsOf(e)); continue; }
+      const g = e.geometry || [], grid = t ? city.main : city.chw;   // rows without tags are the bike highways
+      for (let i = 1; i < g.length; i++) grid.add([g[i-1].lat, g[i-1].lon], [g[i].lat, g[i].lon]);
+    }
+    city.ready = true;
+  }).catch(() => { setTimeout(() => { city.wait = null; }, 60000); });
+  return city.wait;
+}
+// what the city context says about a stretch of route
+const cityCtx = pts => !city.ready || pts.length < 2 ? {} : {green: inPark(pts, city.parks), mainNear: city.main.share(pts, 18) >= 0.5, highway: city.chw.share(pts, 6) >= 0.6};
+
 /* ---------- parks: outlines from OpenStreetMap, to know which paths run through green ---------- */
 function ringsOf(e){
   const rings = [], open = [];
@@ -191,7 +210,7 @@ function drawQuality(){
   if (!q.ways) return;
   qLayer.clearLayers();
   const byG = {1:[], 2:[], 3:[], 4:[], 5:[], f:[]};
-  for (const w of q.ways) byG[grade(w.t, {tram: w.road && alongTram(w.pts), green: w.green, route: w.route, highway: w.highway, mainNear: w.mainNear}).g].push(w.pts);
+  for (const w of q.ways) byG[grade(w.t, {tram: w.road && alongTram(w.pts), green: w.green, route: w.route, highway: w.highway || (city.ready && city.chw.share(w.pts, 6) >= 0.6), mainNear: w.mainNear}).g].push(w.pts);
   const thin = q.level < 2;
   // draw worst first so the best paths sit on top where they meet
   for (const g of [1, 2, 3, 4, 5, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: g === 5 ? (thin ? 4.5 : 6) : thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity: g === 5 ? 1 : .85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
@@ -234,7 +253,7 @@ async function loadQuality(){
     for (const w of q.ways) { w.route = onRoute.has(w.id); w.highway = onHighway.has(w.id); if (!w.road) { w.green = inPark(w.pts, parks); w.mainNear = main.share(w.pts, 18) >= 0.5; } }
     q.loaded = b; q.level = level;
     drawQuality(); done();
-    if (!tram.ready) loadTram().then(() => { if (tram.ready) drawQuality(); });
+    if (!tram.ready) loadTram().then(() => { if (tram.ready) drawQuality(); }).then(loadCity).then(() => { if (city.ready) drawQuality(); });
   } catch(e) {
     if (e.name === 'AbortError') return;
     qMsg('Path quality could not load, the data server is busy. Move the map to try again.');
@@ -367,14 +386,14 @@ const showMsg = (t, err) => { $('out').innerHTML = `<p class="${err ? 'err' : 'h
 /* ---------- routing: several BRouter profiles, graded part by part ---------- */
 // Our own routing profile (fiets.brf) is uploaded to BRouter once per visit: it values park paths, water, quiet and signed
 // bike routes, and avoids tram rails, cobbles and main roads without a bike track. Two strengths: comfort and scenic.
-const BRF_V = 2;
+const BRF_V = 3;
 const custom = {ids:null, wait:null};
 function loadProfiles(){
   if (custom.wait) return custom.wait;
   const c = store.get('brf');
   if (c && c.v === BRF_V && Date.now() - c.at < 2 * 3600e3) { custom.ids = c.ids; return custom.wait = Promise.resolve(); }
   custom.wait = fetch('fiets.brf').then(r => { if (!r.ok) throw new Error('brf'); return r.text(); })
-    .then(txt => Promise.all([0.4, 1].map(p => fetch('https://brouter.de/brouter/profile', {method:'POST', body: txt.replace('assign pleasant = 1.0', 'assign pleasant = ' + p.toFixed(1))})
+    .then(txt => Promise.all([0.3, 1].map(p => fetch('https://brouter.de/brouter/profile', {method:'POST', body: txt.replace('assign pleasant = 1.0', 'assign pleasant = ' + p.toFixed(1))})
       .then(r => r.json()).then(j => { if (!j.profileid || j.error) throw new Error(j.error || 'upload'); return j.profileid; }))))
     .then(ids => { custom.ids = ids; store.set('brf', {v:BRF_V, at:Date.now(), ids}); })
     .catch(() => { custom.ids = null; setTimeout(() => { custom.wait = null; }, 60000); });
@@ -410,7 +429,8 @@ async function fetchRoute(profile, alt, kind = profile){
 function summarize(r){
   const share = {1:0, 2:0, 3:0, 4:0, 5:0, f:0}, warn = {}, segs = [];
   for (const pt of r.parts) {
-    const gr = pt.gr = grade(pt.osm ? {...pt.t, ...pt.osm} : pt.t, {tram: alongTram(pt.pts), highway: pt.chw});
+    const cx = cityCtx(pt.pts);
+    const gr = pt.gr = grade(pt.osm ? {...pt.t, ...pt.osm} : pt.t, {...cx, tram: alongTram(pt.pts), highway: pt.chw || cx.highway});
     share[gr.g] += pt.d;
     for (const n of gr.notes) warn[n] = (warn[n] || 0) + pt.d;
     const last = segs[segs.length - 1];
@@ -441,7 +461,8 @@ async function route(opt = {}){
   if (!opt.quiet) { state.routes = []; showMsg('Finding bike routes…'); }
   const found = [];
   let fitted = !!opt.quiet; const errs = [];
-  loadTram().then(() => { if (id === state.req && tram.ready && state.routes.length) { state.routes.forEach(summarize); draw(); render(); } });
+  const regrade = () => { if (id === state.req && state.routes.length) { state.routes.forEach(summarize); state.routes.sort((x,y) => x.time - y.time); draw(); render(); } };
+  loadTram().then(regrade).then(loadCity).then(regrade);
   const add = (p, a, kind) => fetchRoute(p, a, kind).then(r => {
     if (id !== state.req) return;
     if (found.some(x => Math.abs(x.dist - r.dist) < Math.max(25, r.dist * 0.01) && Math.abs(x.score - r.score) < 0.05)) return;
@@ -449,7 +470,7 @@ async function route(opt = {}){
     state.routes = found;
     draw(); render();
     if (!fitted) { fitted = true; fit(r); }
-  }).catch(e => { errs.push(e); if (/^custom_/.test(p)) dropProfiles(); });
+  }).catch(e => { errs.push(e); if (/^custom_/.test(p)) { dropProfiles(); if (!a) return add('safety', 0); } });
   // the standard routes start right away; ours follow as soon as the profile is uploaded (or the old quiet profile if that fails)
   const generic = [add('fastbike', 0), add('trekking', 0)];
   await Promise.race([loadProfiles(), new Promise(res => setTimeout(res, 6000))]);
