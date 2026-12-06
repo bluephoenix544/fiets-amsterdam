@@ -1,0 +1,521 @@
+{
+const AMS = [52.3676, 4.9041];
+const BBOX = '4.70,52.25,5.10,52.45';
+const GC = {4:'#15803d', 3:'#6cc04a', 2:'#f59e0b', 1:'#dc2626', f:'#2563eb'};
+const GN = {4:'Great', 3:'Good', 2:'Fair', 1:'Poor', f:'Ferry'};
+const SPEED = 15 / 3.6;            // average city cycling speed, m/s
+const FERRY_WAIT = 300;            // seconds
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}, set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- small geometry helpers (metres, flat-earth is fine at city scale) ---------- */
+const KX = 111320 * Math.cos(AMS[0] * Math.PI / 180), KY = 110540;
+const dist = (a, b) => Math.hypot((a[1] - b[1]) * KX, (a[0] - b[0]) * KY);
+function segDist(p, a, b){
+  const px = (p[1] - a[1]) * KX, py = (p[0] - a[0]) * KY, bx = (b[1] - a[1]) * KX, by = (b[0] - a[0]) * KY;
+  const l2 = bx * bx + by * by, t = l2 ? Math.max(0, Math.min(1, (px * bx + py * by) / l2)) : 0;
+  return Math.hypot(px - t * bx, py - t * by);
+}
+const lineLen = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += dist(pts[i-1], pts[i]); return d; };
+
+/* ---------- path quality grading from OSM tags ---------- */
+const SIDES = ['cycleway','cycleway:both','cycleway:right','cycleway:left'];
+function grade(t, tramNear){
+  const hw = t.highway || '', notes = [];
+  if (t.route === 'ferry') return {g:'f', notes, what:'Ferry'};
+  if (hw === 'steps') return {g:1, notes:['steps'], what:'Stairs'};
+  const cy = SIDES.map(k => t[k]).filter(Boolean).join(' ');
+  const surf = t.surface || '', smooth = t.smoothness || '';
+  const speed = parseInt(t.maxspeed) || 0;
+  const tram = tramNear || /tram/.test(t.embedded_rails || '') || t.railway === 'tram';
+  const designated = /designated/.test(t.bicycle || '');
+  const sep = hw === 'cycleway' || (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') || (hw === 'footway' && designated);
+  const street = t.cyclestreet === 'yes' || t.bicycle_road === 'yes';
+  const track = /(^|\s)(opposite_)?track/.test(cy);
+  const lane = /(^|\s)(opposite_)?lane/.test(cy);
+  const busy = /^(primary|secondary|trunk)/.test(hw), mid = /^tertiary/.test(hw);
+  let g, what;
+  if (t.bicycle === 'dismount') { g = 1; what = 'You have to walk your bike here'; notes.push('dismount'); }
+  else if (sep) {
+    if (hw !== 'cycleway' && !designated) { g = 2; what = 'Path that is not a marked bike path'; }
+    else { g = 4; what = 'Separate bike path'; }
+    if (t.segregated === 'no' && /designated|yes/.test(t.foot || '')) { g = Math.min(g, 3); what = 'Bike path shared with pedestrians'; notes.push('walkers'); }
+  }
+  else if (street) { g = 4; what = 'Fietsstraat, cars are guests'; }
+  else if (track) { g = 3; what = 'Bike track beside the road'; }
+  else if (hw === 'living_street') { g = 3; what = 'Woonerf with walking-pace traffic'; }
+  else if (lane) { g = !busy && speed && speed <= 30 ? 3 : 2; what = 'Painted bike lane on the road'; notes.push('lane'); }
+  else if (/^(residential|unclassified)$/.test(hw)) { g = speed && speed <= 30 ? 3 : 2; what = g === 3 ? 'Quiet 30 km/h street' : 'Street shared with cars'; }
+  else if (busy) { g = 1; what = 'Main road without a bike lane'; notes.push('busy'); }
+  else if (mid) { g = speed && speed <= 30 ? 2 : 1; what = 'Through street without a bike lane'; if (g === 1) notes.push('busy'); }
+  else if (hw === 'pedestrian' || hw === 'footway') { g = 2; what = 'Pedestrian area'; notes.push('walkers'); }
+  else if (hw === 'service') { g = 2; what = 'Service road'; }
+  else { g = 2; what = 'Street'; }
+  if (/sett|cobblestone/.test(surf)) { g--; notes.push('cobbles'); }
+  else if (/gravel|dirt|ground|grass|sand|unpaved|compacted|earth|mud/.test(surf)) { g--; notes.push('unpaved'); }
+  else if (/^(bad|very_bad|horrible|very_horrible|impassable)$/.test(smooth)) { g--; notes.push('bumpy'); }
+  if (tram && !sep && !track) { g = lane ? Math.min(g, 2) : 1; notes.push('tram'); }
+  return {g: Math.max(1, g), notes, what, speed, surf: surf.replace(/_/g, ' ')};
+}
+const parseTags = s => Object.fromEntries(String(s).split(/\s+/).filter(x => x.includes('=')).map(x => { const i = x.indexOf('='); return [x.slice(0,i), x.slice(i+1)]; }));
+const WARN = {tram:'on streets with tram tracks', cobbles:'on cobblestones', unpaved:'unpaved', bumpy:'on a bumpy surface', busy:'on busy roads without a bike lane', walkers:'shared with pedestrians', lane:'on painted bike lanes', dismount:'where you have to walk', steps:'of stairs'};
+const NOTE = {tram:'tram tracks in the street', cobbles:'cobblestones', unpaved:'unpaved', bumpy:'bumpy surface', busy:'busy traffic', walkers:'pedestrians', dismount:'walk your bike', steps:'stairs'};
+
+/* ---------- Overpass (OpenStreetMap data) with a second server as backup ---------- */
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+async function overpass(query, signal){
+  let last;
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(query), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal});
+      if (!r.ok) throw new Error('busy');
+      return await r.json();
+    } catch(e) { if (e.name === 'AbortError') throw e; last = e; }
+  }
+  throw last;
+}
+
+/* ---------- tram tracks: loaded once, used to flag streets where you ride between the rails ---------- */
+const tram = {ready:false, wait:null, grid:new Map()};
+const CELL = 0.0005;
+const cellKey = (la, lo) => Math.floor(la / CELL) + ':' + Math.floor(lo / CELL);
+function loadTram(){
+  if (tram.wait) return tram.wait;
+  tram.wait = overpass('[out:json][timeout:40];way["railway"="tram"](52.27,4.72,52.44,5.05);out geom;').then(j => {
+    for (const w of j.elements || []) {
+      const g = w.geometry || []; if ((w.tags || {}).service === 'yard') continue;
+      for (let i = 1; i < g.length; i++) {
+        const a = [g[i-1].lat, g[i-1].lon], b = [g[i].lat, g[i].lon], s = [a, b];
+        const y0 = Math.floor(Math.min(a[0], b[0]) / CELL) - 1, y1 = Math.floor(Math.max(a[0], b[0]) / CELL) + 1;
+        const x0 = Math.floor(Math.min(a[1], b[1]) / CELL) - 1, x1 = Math.floor(Math.max(a[1], b[1]) / CELL) + 1;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const k = y + ':' + x; (tram.grid.get(k) || tram.grid.set(k, []).get(k)).push(s); }
+      }
+    }
+    tram.ready = true;
+  }).catch(() => { tram.wait = null; });
+  return tram.wait;
+}
+const nearTram = p => (tram.grid.get(cellKey(p[0], p[1])) || []).some(s => segDist(p, s[0], s[1]) < 4);
+// true when most of the line runs along the rails (crossing a tram line does not count)
+function alongTram(pts){
+  if (!tram.ready || pts.length < 2) return false;
+  let n = 0, hit = 0, len = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i-1], b = pts[i], d = dist(a, b), steps = Math.max(1, Math.round(d / 12));
+    len += d;
+    for (let k = 0; k < steps; k++) { const f = (k + .5) / steps; n++; if (nearTram([a[0] + (b[0]-a[0]) * f, a[1] + (b[1]-a[1]) * f])) hit++; }
+  }
+  return len >= 30 && hit / n >= 0.6;
+}
+
+/* ---------- map ---------- */
+const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView(AMS, 13);
+L.control.zoom({position:'bottomright'}).addTo(map);
+const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
+const bike = L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', {subdomains:'abc', maxZoom:19, attribution:'CyclOSM | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
+let base = store.get('base') === 'bike' ? bike : plain;
+const setBase = l => { map.removeLayer(base); base = l; base.addTo(map); base.bringToBack(); $('lyBike').setAttribute('aria-pressed', base === bike); };
+// if a map background fails to load, fall back to the next provider
+const chain = [plain, osm, bike];
+chain.forEach(l => { l._bad = 0; l._ok = 0; l.on('tileload', () => l._ok++); l.on('tileerror', () => { if (l !== base || l._ok || ++l._bad < 4) return; const next = chain.find(x => x !== l && !x._bad); if (next) setBase(next); }); });
+base.addTo(map);
+$('lyBike').setAttribute('aria-pressed', base === bike);
+$('lyBike').onclick = () => { setBase(base === bike ? plain : bike); store.set('base', base === bike ? 'bike' : 'plain'); };
+
+/* ---------- quality overlay ---------- */
+const qLayer = L.layerGroup().addTo(map);
+const q = {on: store.get('qon') !== false, loaded:null, level:0, ctrl:null, ways:null};
+const MINZ = 14, FULLZ = 15;
+function qMsg(t){ $('qmsg').textContent = t; }
+function drawQuality(){
+  if (!q.ways) return;
+  qLayer.clearLayers();
+  const byG = {1:[], 2:[], 3:[], 4:[], f:[]};
+  for (const w of q.ways) byG[grade(w.t, w.road && alongTram(w.pts)).g].push(w.pts);
+  const thin = q.level < 2;
+  // draw worst first so good paths sit on top where they meet
+  for (const g of [1, 2, 3, 4, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity:.85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
+}
+async function loadQuality(){
+  if (!q.on) return;
+  const z = map.getZoom();
+  if (z < MINZ) { qMsg('Zoom in to see path quality.'); return; }
+  const level = z >= FULLZ ? 2 : 1, v = map.getBounds();
+  const done = () => qMsg(level === 2 || q.level === 2 ? 'Every street coloured by cycling quality.' : 'Bike paths and main roads. Zoom in for every street.');
+  if (q.loaded && q.loaded.contains(v) && q.level >= level) return done();
+  const b = v.pad(level === 2 ? 0.4 : 0.15);
+  if (q.ctrl) q.ctrl.abort();
+  const ctrl = q.ctrl = new AbortController();
+  qMsg('Loading path quality…');
+  const bb = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
+  const kinds = level === 2 ? 'cycleway|path|track|living_street|residential|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|pedestrian|service' : 'cycleway|tertiary|secondary|primary';
+  const query = `[out:json][timeout:25];(way["highway"~"^(${kinds})$"](${bb});${level === 2 ? `way["highway"="footway"]["bicycle"~"yes|designated"](${bb});` : ''}way["route"="ferry"](${bb}););out tags geom;`;
+  try {
+    const j = await overpass(query, ctrl.signal);
+    if (ctrl !== q.ctrl) return;
+    q.ways = [];
+    for (const w of j.elements || []) {
+      const t = w.tags || {};
+      if (!w.geometry || t.bicycle === 'no' || t.bicycle === 'use_sidepath' || t.access === 'private') continue;
+      if (SIDES.some(k => t[k] === 'separate')) continue;
+      if (t.highway === 'service' && (/parking_aisle|driveway|drive-through/.test(t.service || '') || (!t.name && !t.bicycle))) continue;
+      q.ways.push({t, pts: w.geometry.map(p => [p.lat, p.lon]), road: !/^(cycleway|path|track|footway)$/.test(t.highway || '')});
+    }
+    q.loaded = b; q.level = level;
+    drawQuality(); done();
+    if (!tram.ready) loadTram().then(() => { if (tram.ready) drawQuality(); });
+  } catch(e) {
+    if (e.name === 'AbortError') return;
+    qMsg('Path quality could not load, the data server is busy. Move the map to try again.');
+  }
+}
+let qTimer;
+map.on('moveend', () => { clearTimeout(qTimer); qTimer = setTimeout(loadQuality, 400); });
+function setQ(on){ q.on = on; store.set('qon', on); $('lyQ').setAttribute('aria-pressed', on); $('qstat').style.display = on ? '' : 'none'; if (on) loadQuality(); else { qLayer.clearLayers(); q.loaded = null; q.ways = null; q.level = 0; } }
+$('lyQ').onclick = () => setQ(!q.on);
+
+/* ---------- points ---------- */
+const state = {from:null, to:null, w: store.get('w') ?? 2, pick:null, routes:[], req:0};
+const pins = {};
+const icon = cls => L.divIcon({className:'', html:`<div class="pin ${cls}"></div>`, iconSize:[22,22], iconAnchor:[11,11]});
+const routeLayer = L.layerGroup().addTo(map);
+const savePts = () => store.set('pts', {from: state.from, to: state.to});
+
+function setPoint(which, lat, lng, label){
+  state[which] = {lat, lng, label: label || `${lat.toFixed(5)}, ${lng.toFixed(5)}`};
+  $(which).value = state[which].label;
+  if (pins[which]) pins[which].setLatLng([lat, lng]);
+  else {
+    pins[which] = L.marker([lat, lng], {icon: icon(which === 'to' ? 'b' : ''), draggable:true, keyboard:false, zIndexOffset:1000}).addTo(map);
+    pins[which].on('dragend', e => { const p = e.target.getLatLng(); setPoint(which, p.lat, p.lng); reverse(which, p); route(); });
+  }
+  savePts();
+}
+map.on('click', e => { if (ride.on) return; const which = state.from ? 'to' : 'from'; setPoint(which, e.latlng.lat, e.latlng.lng); reverse(which, e.latlng); route(); });
+
+async function reverse(which, ll){
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${ll.lat}&lon=${ll.lng}&limit=1`);
+    const f = ((await r.json()).features || [])[0];
+    if (f && state[which] && state[which].lat === ll.lat) { state[which].label = placeName(f.properties); $(which).value = state[which].label; savePts(); }
+  } catch(e) {}
+}
+const hn = p => p.street ? `${p.street}${p.housenumber ? ' ' + p.housenumber : ''}` : '';
+const placeName = p => p.name || hn(p) || p.city || 'Dropped pin';
+const placeSub = p => [p.name ? hn(p) : '', p.district || p.locality, p.city].filter((v,i,a) => v && a.indexOf(v) === i).join(', ');
+
+/* ---------- search, with recent places when the field is empty ---------- */
+let recents = store.get('recents') || [];
+function remember(it){
+  recents = [it, ...recents.filter(r => r.name !== it.name)].slice(0, 6);
+  store.set('recents', recents);
+}
+function hookSearch(which){
+  const inp = $(which), ul = $(which + 'S');
+  let timer, items = [], sel = -1, ctrl;
+  const close = () => { ul.style.display = 'none'; sel = -1; };
+  const show = (list, empty) => {
+    items = list;
+    ul.innerHTML = list.length ? list.map((f,i) => `<li data-i="${i}">${esc(f.name)}<small>${esc(f.sub)}</small></li>`).join('') : (empty ? `<li>${esc(empty)}</li>` : '');
+    ul.style.display = list.length || empty ? 'block' : 'none';
+  };
+  const pick = i => { const f = items[i]; if (!f) return; setPoint(which, f.lat, f.lng, f.name); remember(f); close(); inp.blur(); if (!state.from || !state.to) map.setView([f.lat, f.lng], 15); route(); };
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    const qs = inp.value.trim();
+    if (!qs) return show(recents);
+    if (qs.length < 3) return close();
+    timer = setTimeout(async () => {
+      try {
+        if (ctrl) ctrl.abort(); ctrl = new AbortController();
+        const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(qs)}&lat=${AMS[0]}&lon=${AMS[1]}&bbox=${BBOX}&limit=6`, {signal: ctrl.signal});
+        const fs = (await r.json()).features || [];
+        show(fs.map(f => ({lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: placeName(f.properties), sub: placeSub(f.properties)})), 'No places found in Amsterdam');
+      } catch(e) { if (e.name !== 'AbortError') show([], 'Search is not reachable right now'); }
+    }, 300);
+  });
+  ul.addEventListener('mousedown', e => { const li = e.target.closest('li[data-i]'); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
+  inp.addEventListener('keydown', e => {
+    const lis = ul.querySelectorAll('li[data-i]');
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && lis.length) { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + lis.length) % lis.length; lis.forEach((l,i) => l.classList.toggle('on', i === sel)); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(sel < 0 ? 0 : sel); }
+    else if (e.key === 'Escape') close();
+  });
+  inp.addEventListener('focus', () => { inp.select(); show(recents); });
+  inp.addEventListener('blur', () => setTimeout(close, 150));
+}
+hookSearch('from'); hookSearch('to');
+
+/* ---------- saved places ---------- */
+let places = store.get('places') || {};
+function renderChips(){
+  $('chips').innerHTML = ['Home','Work'].map(n => { const p = places[n]; return `<span class="chip ${p ? '' : 'unset'}"><button data-n="${n}" title="${p ? 'Go to ' + esc(p.label) : 'Save your destination as ' + n}">${p ? n : 'Set ' + n.toLowerCase()}</button>${p ? `<button class="x" data-x="${n}" aria-label="Forget ${n}">×</button>` : ''}</span>`; }).join('');
+}
+$('chips').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.x) { delete places[b.dataset.x]; store.set('places', places); return renderChips(); }
+  const n = b.dataset.n, p = places[n];
+  if (p) { setPoint('to', p.lat, p.lng, n); return route(); }
+  const cur = state.to || state.from;
+  if (!cur) return showMsg(`Search for your ${n.toLowerCase()} address first, then tap "Set ${n.toLowerCase()}" to save it.`);
+  places[n] = {lat: cur.lat, lng: cur.lng, label: cur.label}; store.set('places', places); renderChips();
+};
+renderChips();
+
+$('swap').onclick = () => {
+  const f = state.from, t = state.to;
+  for (const w of ['from','to']) { if (pins[w]) { map.removeLayer(pins[w]); delete pins[w]; } state[w] = null; $(w).value = ''; }
+  if (t) setPoint('from', t.lat, t.lng, t.label);
+  if (f) setPoint('to', f.lat, f.lng, f.label);
+  route();
+};
+
+/* ---------- my location ---------- */
+const me = {pin:null, pos:null, acc:0, watch:null};
+function onPos(p){
+  me.pos = [p.coords.latitude, p.coords.longitude]; me.acc = p.coords.accuracy || 0;
+  if (me.pin) me.pin.setLatLng(me.pos); else me.pin = L.marker(me.pos, {icon: L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[18,18], iconAnchor:[9,9]}), interactive:false, zIndexOffset:2000}).addTo(map);
+  if (ride.on) rideTick();
+}
+function watchMe(){
+  if (me.watch !== null || !navigator.geolocation) return;
+  me.watch = navigator.geolocation.watchPosition(onPos, () => {}, {enableHighAccuracy:true, maximumAge:2000});
+}
+function locate(then){
+  if (!navigator.geolocation) return showMsg('Your browser does not share location here.');
+  $('locate').textContent = '…';
+  navigator.geolocation.getCurrentPosition(p => { $('locate').textContent = '◎'; onPos(p); watchMe(); then(); },
+    () => { $('locate').textContent = '◎'; showMsg('Could not get your location. Allow location access, or type a start.'); }, {enableHighAccuracy:true, timeout:10000});
+}
+$('locate').onclick = () => locate(() => { setPoint('from', me.pos[0], me.pos[1], 'My location'); if (!state.to) map.setView(me.pos, 15); route(); });
+
+$('w').value = state.w;
+$('w').oninput = () => { state.w = +$('w').value; store.set('w', state.w); state.pick = null; draw(); render(); };
+const showMsg = (t, err) => { $('out').innerHTML = `<p class="${err ? 'err' : 'hint'}">${esc(t)}</p>`; };
+
+/* ---------- routing: several BRouter profiles, graded part by part ---------- */
+const CANDIDATES = [['fastbike',0], ['trekking',0], ['safety',0], ['trekking',1], ['safety',1]];
+async function fetchRoute(profile, alt){
+  const ll = `${state.from.lng.toFixed(6)},${state.from.lat.toFixed(6)}|${state.to.lng.toFixed(6)},${state.to.lat.toFixed(6)}`;
+  const r = await fetch(`https://brouter.de/brouter?lonlats=${ll}&profile=${profile}&alternativeidx=${alt}&format=geojson`);
+  if (!r.ok) throw new Error((await r.text()).slice(0, 140) || `HTTP ${r.status}`);
+  const f = (await r.json()).features[0], p = f.properties;
+  const msgs = p.messages || [], head = msgs[0] || [];
+  const iD = head.indexOf('Distance'), iT = head.indexOf('WayTags'), iLo = head.indexOf('Longitude'), iLa = head.indexOf('Latitude');
+  const coords = f.geometry.coordinates.map(c => [c[1], c[0]]);
+  const parts = [];
+  let ci = 0;
+  for (const m of msgs.slice(1)) {
+    // each message row ends at its point: find it on the line, searching forward
+    const lat = +m[iLa] / 1e6, lng = +m[iLo] / 1e6;
+    let best = ci, bd = Infinity;
+    for (let i = ci; i < coords.length; i++) { const dd = (coords[i][0]-lat)**2 + (coords[i][1]-lng)**2; if (dd < bd) { bd = dd; best = i; } if (dd < 1e-12) break; }
+    parts.push({t: parseTags(m[iT] || ''), d: +m[iD] || 0, pts: coords.slice(ci, best + 1)});
+    ci = best;
+  }
+  if (ci < coords.length - 1) { const pts = coords.slice(ci); parts.push({t:{}, d: lineLen(pts), pts}); }
+  const cum = [0]; for (let i = 1; i < coords.length; i++) cum.push(cum[i-1] + dist(coords[i-1], coords[i]));
+  return summarize({id:`${profile}${alt}`, dist: +p['track-length'] || cum[cum.length-1], coords, cum, parts});
+}
+// (re)grade a route from its parts; called again once the tram tracks are known
+function summarize(r){
+  const share = {1:0, 2:0, 3:0, 4:0, f:0}, warn = {}, segs = [];
+  for (const pt of r.parts) {
+    const gr = pt.gr = grade(pt.t, alongTram(pt.pts));
+    share[gr.g] += pt.d;
+    for (const n of gr.notes) warn[n] = (warn[n] || 0) + pt.d;
+    const last = segs[segs.length - 1];
+    if (last && last.g === gr.g) last.pts.push(...pt.pts.slice(1)); else segs.push({g: gr.g, pts: pt.pts.slice()});
+  }
+  const ferries = segs.filter(s => s.g === 'f').length;
+  const graded = share[1] + share[2] + share[3] + share[4];
+  r.time = (r.dist - share.f) / SPEED + share.f / 3 + ferries * FERRY_WAIT;
+  r.good = graded > 0 ? (share[4] + share[3]) / graded : 0;
+  r.score = graded > 0 ? (share[4]*4 + share[3]*3 + share[2]*2 + share[1]) / graded : 0; // 1..4
+  return Object.assign(r, {share, warn, segs, ferries});
+}
+
+function choose(){
+  const R = state.routes; if (!R.length) return null;
+  if (state.pick && R.some(r => r.id === state.pick)) return R.find(r => r.id === state.pick);
+  const w = state.w / 4, tMin = Math.min(...R.map(r => r.time));
+  // cost: extra time vs. path badness; w=0 → shortest, w=1 → best paths
+  const cost = r => (1 - w) * (r.time / tMin) + w * (4.2 - r.score) * 1.5;
+  return R.reduce((a, b) => cost(b) < cost(a) ? b : a);
+}
+
+async function route(opt = {}){
+  state.pick = null;
+  if (!state.from || !state.to) { routeLayer.clearLayers(); state.routes = []; renderWx(); return; }
+  const id = ++state.req;
+  if (!opt.quiet) { state.routes = []; showMsg('Finding bike routes…'); }
+  const found = [];
+  let fitted = !!opt.quiet; const errs = [];
+  loadTram().then(() => { if (id === state.req && tram.ready && state.routes.length) { state.routes.forEach(summarize); draw(); render(); } });
+  await Promise.all(CANDIDATES.map(([p, a]) => fetchRoute(p, a).then(r => {
+    if (id !== state.req) return;
+    if (found.some(x => Math.abs(x.dist - r.dist) < Math.max(25, r.dist * 0.01) && Math.abs(x.score - r.score) < 0.05)) return;
+    found.push(r); found.sort((x,y) => x.time - y.time);
+    state.routes = found;
+    draw(); render();
+    if (!fitted) { fitted = true; fit(r); }
+  }).catch(e => errs.push(e))));
+  if (id === state.req && !found.length && !opt.quiet) {
+    routeLayer.clearLayers();
+    const e = errs[0] || new Error('');
+    showMsg(/fetch|network|load/i.test(e.message) ? 'The route service is not reachable right now. Check your connection and try again.' : `No bike route found. ${e.message}`, true);
+  }
+}
+function fit(r){
+  const wide = innerWidth > 700;
+  map.fitBounds(L.latLngBounds(r.coords), {paddingTopLeft: wide ? [430, 40] : [30, 70], paddingBottomRight: wide ? [40, 40] : [30, Math.min($('panel').offsetHeight, innerHeight * .62) + 20]});
+}
+
+function draw(){
+  routeLayer.clearLayers();
+  const sel = choose();
+  if (!ride.on) state.routes.forEach(r => {
+    if (r === sel) return;
+    L.polyline(r.coords, {color:'#4b5563', weight:5, opacity:.45}).on('click', e => { L.DomEvent.stop(e); state.pick = r.id; draw(); render(); }).addTo(routeLayer);
+  });
+  if (!sel) return;
+  L.polyline(sel.coords, {color:'#111', weight:13, opacity:.9, interactive:false}).addTo(routeLayer);
+  L.polyline(sel.coords, {color:'#fff', weight:10, opacity:1, interactive:false}).addTo(routeLayer);
+  sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: GC[s.g], weight:7, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
+  // invisible wide line on top: tap the route to see why a part got its grade
+  L.polyline(sel.coords, {color:'#000', weight:24, opacity:0.01}).on('click', e => { L.DomEvent.stop(e); explain(sel, e.latlng); }).addTo(routeLayer);
+}
+function explain(r, ll){
+  const p = [ll.lat, ll.lng];
+  let best = null, bd = Infinity;
+  for (const pt of r.parts) for (let i = 1; i < pt.pts.length; i++) { const d = segDist(p, pt.pts[i-1], pt.pts[i]); if (d < bd) { bd = d; best = pt; } }
+  if (!best) return;
+  const gr = best.gr, notes = gr.notes.map(n => NOTE[n]).filter(Boolean);
+  const facts = [gr.surf, gr.speed ? gr.speed + ' km/h' : '', fmtD(best.d)].filter(Boolean).join(' · ');
+  L.popup({maxWidth:240}).setLatLng(ll).setContent(`<b class="g" style="background:${GC[gr.g]}">${GN[gr.g]}</b>${esc(gr.what)}<br>${notes.length ? '<b>Watch out:</b> ' + esc(notes.join(', ')) + '<br>' : ''}<span style="color:#666">${esc(facts)}</span>`).openOn(map);
+}
+
+const fmtT = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m}<span>min</span>` : `${Math.floor(m/60)}<span>h</span> ${m%60}<span>min</span>`; };
+const fmtD = m => m < 1000 ? `${Math.round(m/10)*10} m` : `${(m/1000).toFixed(1)} km`;
+const qbar = r => { const tot = Object.values(r.share).reduce((a,b) => a+b, 0) || 1; return `<div class="bar">${[4,3,2,1,'f'].map(g => `<i style="width:${r.share[g]/tot*100}%;background:${GC[g]}"></i>`).join('')}</div>`; };
+
+function render(){
+  const r = choose(); if (!r) return;
+  const R = state.routes;
+  const shortest = R[0], best = R.reduce((a,b) => b.score > a.score ? b : a);
+  const warns = Object.entries(r.warn).filter(([k,d]) => d >= 50 && k !== 'lane').sort((a,b) => b[1]-a[1]);
+  const label = x => [x === shortest ? '<span class="badge">Shortest</span>' : '', x === best && R.length > 1 ? '<span class="badge q">Best paths</span>' : ''].join('');
+  $('out').innerHTML = `<div class="res">
+    <div class="big hide-ride">${fmtT(r.time)}<em>${fmtD(r.dist)} · ${Math.round(r.good*100)}% good paths</em></div>
+    ${qbar(r)}
+    <div class="legend">${[4,3,2,1,'f'].filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
+    <ul class="warn hide-ride">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : `<li class="ok">No ${tram.ready ? 'tram tracks, ' : ''}cobbles or busy roads found on this route</li>`}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}</ul>
+    <button class="go hide-ride" id="go">Start ride</button>
+    ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% great or good paths${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''}</small></button>`).join('')}</div>` : ''}
+  </div>`;
+  $('out').querySelectorAll('.opt').forEach(b => b.onclick = () => { state.pick = b.dataset.id; draw(); render(); });
+  $('go').onclick = startRide;
+  renderWx();
+}
+
+/* ---------- ride mode: follow your position, show what is left, reroute when you leave the route ---------- */
+const ride = {on:false, follow:true, off:0, last:0, lock:null};
+function startRide(){
+  locate(async () => {
+    ride.on = true; ride.follow = true; ride.off = 0; ride.last = Date.now();
+    const sel = choose(); if (sel) state.pick = sel.id;
+    $('panel').classList.add('riding'); $('recenter').hidden = true;
+    draw(); rideTick();
+    map.setView(me.pos, Math.max(map.getZoom(), 17));
+    try { ride.lock = await navigator.wakeLock.request('screen'); } catch(e) {}
+  });
+}
+function stopRide(msg){
+  ride.on = false; $('panel').classList.remove('riding');
+  try { if (ride.lock) ride.lock.release(); } catch(e) {} ride.lock = null;
+  draw(); render();
+  if (msg) showMsg(msg);
+}
+function rideTick(){
+  const r = choose(); if (!r || !me.pos) return;
+  let bi = 1, bd = Infinity;
+  for (let i = 1; i < r.coords.length; i++) { const d = segDist(me.pos, r.coords[i-1], r.coords[i]); if (d < bd) { bd = d; bi = i; } }
+  const left = Math.max(0, r.dist - r.cum[bi] + dist(me.pos, r.coords[bi]));
+  $('left').innerHTML = `${fmtT(left / SPEED)}<em>${fmtD(left)} left</em>`;
+  if (ride.follow) map.panTo(me.pos, {animate:true});
+  if (dist(me.pos, r.coords[r.coords.length - 1]) < 30) return stopRide('You have arrived.');
+  // off the route for a few fixes in a row: plan again from where you are
+  ride.off = bd > 60 && me.acc < 40 ? ride.off + 1 : 0;
+  if (ride.off >= 3 && Date.now() - ride.last > 30000) {
+    ride.off = 0; ride.last = Date.now();
+    setPoint('from', me.pos[0], me.pos[1], 'My location');
+    route({quiet:true});
+  }
+}
+map.on('dragstart', () => { if (ride.on) { ride.follow = false; $('recenter').hidden = false; } });
+$('recenter').onclick = () => { ride.follow = true; $('recenter').hidden = true; if (me.pos) map.setView(me.pos, Math.max(map.getZoom(), 17)); };
+$('stop').onclick = () => stopRide();
+
+/* ---------- weather: rain per 15 minutes and wind, from Open-Meteo ---------- */
+const wx = {key:'', at:0, data:null, wait:null};
+function loadWx(lat, lng){
+  const key = lat.toFixed(2) + ',' + lng.toFixed(2);
+  if (wx.key === key && Date.now() - wx.at < 600000) return wx.wait;
+  wx.key = key; wx.at = Date.now();
+  wx.wait = fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lng.toFixed(2)}&minutely_15=precipitation&current=temperature_2m,wind_speed_10m,wind_direction_10m&forecast_minutely_15=12&timeformat=unixtime&wind_speed_unit=kmh`)
+    .then(r => r.json()).then(j => {
+      const now = Date.now() / 1000, t = j.minutely_15.time, p = j.minutely_15.precipitation;
+      let i0 = t.findIndex(x => x + 900 > now); if (i0 < 0) i0 = 0;
+      wx.data = {t: t.slice(i0, i0 + 8), p: p.slice(i0, i0 + 8).map(x => x || 0), temp: j.current.temperature_2m, wind: j.current.wind_speed_10m, dir: j.current.wind_direction_10m};
+    }).catch(() => { wx.data = null; wx.at = 0; });
+  return wx.wait;
+}
+const clock = s => new Date(s * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+const rainWord = mm => mm < 0.5 ? 'light rain' : mm < 1.5 ? 'rain' : 'heavy rain';
+function wxHtml(r){
+  const d = wx.data; if (!d || !d.p.length) return '';
+  const n = Math.min(d.p.length, Math.max(1, Math.ceil((r ? r.time : 1800) / 900)));
+  const win = i => d.p.slice(i, i + n).reduce((a, b) => a + b, 0);
+  const now = win(0), peak = Math.max(...d.p.slice(0, n));
+  let text;
+  if (now < 0.1) {
+    const i = d.p.findIndex((x, k) => k >= n && x >= 0.1);
+    text = `<b>Dry ${r ? 'for your ride' : 'for now'}.</b>` + (i > 0 ? ` Rain from about ${clock(d.t[i])}.` : ' No rain expected in the next 2 hours.');
+  } else {
+    text = `<b>Expect ${rainWord(peak)} ${r ? 'on your ride' : 'in the next half hour'}.</b>`;
+    let bi = 0, bv = now;
+    for (let i = 1; i + n <= d.p.length; i++) if (win(i) < bv - 0.05) { bv = win(i); bi = i; }
+    if (bi && bv < 0.1) text += ` Leave at ${clock(d.t[bi])} to stay dry.`;
+    else if (bi && bv < now * 0.5) text += ` It gets lighter if you leave at ${clock(d.t[bi])}.`;
+    else text += ' It does not clear up in the next 2 hours.';
+  }
+  let wind = '';
+  if (d.wind >= 12 && r) {
+    const a = r.coords[0], b = r.coords[r.coords.length - 1];
+    const bearing = (Math.atan2((b[1] - a[1]) * KX, (b[0] - a[0]) * KY) * 180 / Math.PI + 360) % 360;
+    const diff = Math.abs(((d.dir - bearing + 540) % 360) - 180); // 0 = wind from straight ahead
+    wind = ` ${diff < 50 ? 'Headwind' : diff > 130 ? 'Tailwind' : 'Crosswind'} of ${Math.round(d.wind)} km/h.`;
+  } else if (d.wind >= 12) wind = ` Wind ${Math.round(d.wind)} km/h.`;
+  const bars = d.p.map((x, i) => `<i class="${x < 0.05 ? 'dry' : ''} ${r && i < n ? 'ride' : ''}" style="height:${x < 0.05 ? 8 : Math.min(100, 25 + x / 2 * 75)}%" title="${clock(d.t[i])}: ${x.toFixed(1)} mm"></i>`).join('');
+  return `${text}${wind} ${Math.round(d.temp)}°C.<div class="rain" aria-hidden="true">${bars}</div><div class="rainx"><span>${clock(d.t[0])}</span><span>Rain per 15 min${r ? ', your ride outlined' : ''}</span><span>${clock(d.t[d.t.length - 1] + 900)}</span></div>`;
+}
+function renderWx(){
+  const r = choose();
+  const c = r ? r.coords[Math.floor(r.coords.length / 2)] : AMS;
+  const w = loadWx(c[0], c[1]);
+  const put = () => { const h = wxHtml(choose()); $('wx').hidden = !h; $('wx').innerHTML = h; };
+  put(); if (w) w.then(put);
+}
+
+$('grip').onclick = () => $('panel').classList.toggle('min');
+
+const saved = store.get('pts');
+if (saved && saved.from) setPoint('from', saved.from.lat, saved.from.lng, saved.from.label);
+if (saved && saved.to) setPoint('to', saved.to.lat, saved.to.lng, saved.to.label);
+window.fiets = {map};
+setQ(q.on);
+renderWx();
+route();
+}
