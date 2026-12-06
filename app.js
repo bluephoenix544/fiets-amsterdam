@@ -370,7 +370,8 @@ $('swap').onclick = () => {
 
 /* ---------- my location ---------- */
 const me = {pin:null, pos:null, acc:0, watch:null};
-function onPos(p){
+function onPos(p, fake){
+  if (sim.on && !fake) return;   // a test ride ignores the real position
   me.pos = [p.coords.latitude, p.coords.longitude]; me.acc = p.coords.accuracy || 0;
   me.speed = p.coords.speed || 0; me.heading = typeof p.coords.heading === 'number' && !isNaN(p.coords.heading) ? p.coords.heading : null;
   if (me.pin) me.pin.setLatLng(me.pos); else me.pin = L.marker(me.pos, {icon: L.divIcon({className:'', html:'<div class="me"><i></i></div>', iconSize:[30,30], iconAnchor:[15,15]}), interactive:false, zIndexOffset:2000}).addTo(map);
@@ -546,11 +547,13 @@ function render(){
     <div class="legend">${LEVELS.filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
     <ul class="warn hide-ride">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : `<li class="ok">No ${tram.ready ? 'tram tracks, ' : ''}cobbles or busy roads found on this route</li>`}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}${parksHtml(r)}</ul>
     <div class="acts hide-ride"><button class="go" id="go">Start ride</button><button id="share">Share</button></div>
+    <button class="sim hide-ride" id="sim">Test ride: simulate riding this route</button>
     ${stepsHtml(r)}
-    ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${esc(KIND[x.kind] || 'Route')} · ${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% good or better${x.top >= 0.05 ? ` · ${Math.round(x.top*100)}% top routes` : ''}${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''} · ${x.lights.length} light${x.lights.length === 1 ? '' : 's'}</small></button>`).join('')}</div>` : ''}
+    ${R.length > 1 ? `<div class="opts hide-min hide-ride"><h2>Routes</h2>${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${esc(KIND[x.kind] || 'Route')} · ${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% good or better${x.top >= 0.05 ? ` · ${Math.round(x.top*100)}% top routes` : ''}${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''} · ${x.lights.length} light${x.lights.length === 1 ? '' : 's'}</small></button>`).join('')}</div>` : ''}
   </div>`;
   $('out').querySelectorAll('.opt').forEach(b => b.onclick = () => { state.pick = b.dataset.id; draw(); render(); });
-  $('go').onclick = startRide;
+  $('go').onclick = () => startRide();
+  $('sim').onclick = () => startRide(true);
   $('share').onclick = e => share(e.currentTarget);
   const open = store.get('dirs'); const dd = $('out').querySelector('.dirs'); if (dd) { dd.open = !!open; dd.ontoggle = () => store.set('dirs', dd.open); }
   drawParks(r); clearTimeout(render.t); render.t = setTimeout(() => { const c = choose(); if (c) loadExtras(c); }, 900);
@@ -684,8 +687,20 @@ function turnMap(deg){
 }
 async function keepAwake(){ try { if (ride.on && !ride.lock) { ride.lock = await navigator.wakeLock.request('screen'); ride.lock.addEventListener('release', () => { ride.lock = null; }); } } catch(e) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
-function startRide(){
-  locate(() => {
+// Test ride: moves a pretend position along the chosen route, so navigation can be tried at a desk
+const sim = {on:false, timer:null, d:0, x:5};
+function simStep(){
+  const r = choose(); if (!r || !ride.on) return;
+  sim.d = Math.min(r.dist, sim.d + SPEED * sim.x * 0.25);
+  let i = 1; while (i < r.cum.length - 1 && r.cum[i] < sim.d) i++;
+  const a = r.coords[i-1], b = r.coords[i], f = (sim.d - r.cum[i-1]) / Math.max(1e-6, r.cum[i] - r.cum[i-1]);
+  onPos({coords:{latitude: a[0] + (b[0]-a[0]) * f, longitude: a[1] + (b[1]-a[1]) * f, accuracy:5, speed:SPEED, heading: bearing(a, b)}}, true);
+}
+function simStop(){ clearInterval(sim.timer); sim.on = false; sim.timer = null; $('panel').classList.remove('simming'); }
+document.querySelectorAll('.simbar button').forEach(b => b.onclick = () => { sim.x = +b.dataset.x; document.querySelectorAll('.simbar button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+function startRide(test){
+  const begin = then => { if (!test) return locate(then); const r = choose(); if (!r) return; sim.on = true; sim.d = 0; $('panel').classList.add('simming'); onPos({coords:{latitude:r.coords[0][0], longitude:r.coords[0][1], accuracy:5, speed:0, heading:null}}, true); then(); sim.timer = setInterval(simStep, 250); };
+  begin(() => {
     ride.on = true; ride.follow = true; ride.off = 0; ride.last = Date.now(); ride.zoom = 18;
     const sel = choose(); if (sel) state.pick = sel.id;
     $('panel').classList.add('riding'); $('recenter').textContent = 'Overview';
@@ -695,6 +710,7 @@ function startRide(){
   });
 }
 function stopRide(msg){
+  simStop();
   ride.on = false; $('panel').classList.remove('riding'); $('next').hidden = true;
   navView(false);
   try { if (ride.lock) ride.lock.release(); } catch(e) {} ride.lock = null;
@@ -715,13 +731,13 @@ function rideTick(){
     // which way is "ahead": the phone's own heading when you are moving, otherwise the direction of the route about 30 m on
     let k = bi; while (k < r.coords.length - 1 && r.cum[k] - r.cum[bi] < 30) k++;
     const ahead = dist(me.pos, r.coords[k]) > 5 ? bearing(me.pos, r.coords[k]) : bearing(r.coords[bi - 1], r.coords[bi]);
-    turnMap(me.heading !== null && me.speed > 2 && bd < 40 ? me.heading : ahead);
+    turnMap(!sim.on && me.heading !== null && me.speed > 2 && bd < 40 ? me.heading : ahead);
     map.setView(me.pos, ride.zoom, {animate:true, duration:0.8});
   }
   if (dist(me.pos, r.coords[r.coords.length - 1]) < 30) return stopRide('You have arrived.');
   // off the route for a few fixes in a row: plan again from where you are
   ride.off = bd > 60 && me.acc < 40 ? ride.off + 1 : 0;
-  if (ride.off >= 3 && Date.now() - ride.last > 30000) {
+  if (!sim.on && ride.off >= 3 && Date.now() - ride.last > 30000) {
     ride.off = 0; ride.last = Date.now();
     setPoint('from', me.pos[0], me.pos[1], 'My location');
     route({quiet:true});
