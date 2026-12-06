@@ -33,7 +33,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 /* panel */
 .panel{position:fixed;z-index:500;left:16px;top:16px;width:400px;max-height:calc(100% - 32px);overflow:auto;background:var(--bg);border-radius:20px;box-shadow:var(--sh);padding:18px 18px 16px}
 .brand{display:flex;align-items:center;gap:12px;margin:0 0 16px}
-.brand svg{width:34px;height:40px;flex:none}
+.brand svg{width:15px;height:42px;flex:none}
 .brand h1{font-size:22px;line-height:1.05;margin:0;font-weight:700;letter-spacing:-.01em}
 .brand p{margin:2px 0 0;font-size:13px;color:var(--mute)}
 
@@ -176,10 +176,10 @@ details dd{margin:0}
  .grip:hover{background:transparent}
  .grip::before{content:"";display:block;margin:0 auto;width:40px;height:5px;border-radius:3px;background:#d7d9de}
  .brand{display:none}
- .mark{display:block;position:fixed;z-index:500;left:12px;top:calc(10px + env(safe-area-inset-top));background:#fff;border-radius:12px;padding:5px 7px 1px;box-shadow:0 2px 10px rgba(20,22,26,.16)}
- .mark svg{width:26px;height:30px}
+ .mark{display:block;position:fixed;z-index:500;left:12px;top:calc(10px + env(safe-area-inset-top));padding:0 4px;filter:drop-shadow(0 0 2px #fff) drop-shadow(0 0 2px #fff)}
+ .mark svg{width:14px;height:40px}
  .nav .mark{display:none}
- .layers{top:calc(10px + env(safe-area-inset-top));left:64px}
+ .layers{top:calc(10px + env(safe-area-inset-top));left:44px}
  .qstat{top:calc(58px + env(safe-area-inset-top));left:12px;right:auto}
 }
 </style>
@@ -188,16 +188,15 @@ details dd{margin:0}
 <div id="map" role="application" aria-label="Map of Amsterdam"></div>
 <div class="layers">
   <button id="lyQ" aria-pressed="true" title="Colour streets by how good they are for cycling">Path quality</button>
-  <button id="lyBike" aria-pressed="false" title="CyclOSM bike map as background">Bike map</button>
 </div>
 <div class="qstat" id="qstat">
   <div class="legend"><span style="--c:var(--g5)">Top</span><span style="--c:var(--g4)">Great</span><span style="--c:var(--g3)">Good</span><span style="--c:var(--g2)">Fair</span><span style="--c:var(--g1)">Poor</span><span style="--c:var(--gf)">Ferry</span></div>
   <p id="qmsg">Zoom in to see path quality.</p>
 </div>
-<div class="mark" aria-hidden="true"><svg viewBox="0 0 34 40" aria-hidden="true"><path d="M2 2h30v22c0 8-7 12-15 14C9 36 2 32 2 24z" fill="#e3001b"/><path d="M12 2h10v35.2c-1.6.5-3.300.9-5 1.300-1.700-.4-3.400-.8-5-1.300z" fill="#14161a"/><g stroke="#fff" stroke-width="2.200" stroke-linecap="round"><path d="M14.200 7.500l5.600 5.600m0-5.600l-5.600 5.600M14.200 16.500l5.600 5.600m0-5.600l-5.600 5.600M14.200 25.500l5.600 5.600m0-5.600l-5.600 5.600"/></g></svg></div>
+<div class="mark" aria-hidden="true"><svg viewBox="0 0 14 40" aria-hidden="true"><path d="M2.500 2.500l9 9m0-9l-9 9M2.500 15.500l9 9m0-9l-9 9M2.500 28.500l9 9m0-9l-9 9" fill="none" stroke="#e3001b" stroke-width="3.400"/></svg></div>
 <section class="panel" id="panel">
   <button class="grip" id="grip" aria-label="Show or hide route panel"></button>
-  <div class="brand hide-ride"><svg viewBox="0 0 34 40" aria-hidden="true"><path d="M2 2h30v22c0 8-7 12-15 14C9 36 2 32 2 24z" fill="#e3001b"/><path d="M12 2h10v35.2c-1.6.5-3.300.9-5 1.300-1.700-.4-3.400-.8-5-1.300z" fill="#14161a"/><g stroke="#fff" stroke-width="2.200" stroke-linecap="round"><path d="M14.200 7.500l5.600 5.600m0-5.600l-5.600 5.600M14.200 16.500l5.600 5.600m0-5.600l-5.600 5.600M14.200 25.500l5.600 5.600m0-5.600l-5.600 5.600"/></g></svg><div><h1>Fiets Amsterdam</h1><p>Bike routes over the best paths</p></div></div>
+  <div class="brand hide-ride"><svg viewBox="0 0 14 40" aria-hidden="true"><path d="M2.500 2.500l9 9m0-9l-9 9M2.500 15.500l9 9m0-9l-9 9M2.500 28.500l9 9m0-9l-9 9" fill="none" stroke="#e3001b" stroke-width="3.400"/></svg><div><h1>Fiets Amsterdam</h1><p>Bike routes over the best paths</p></div></div>
   <div class="ridebar">
     <div class="big" id="left">…</div>
     <button class="icon" id="zout" aria-label="Zoom out">−</button>

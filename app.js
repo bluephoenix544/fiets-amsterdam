@@ -195,16 +195,13 @@ function inPark(pts, parks){
 const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView(AMS, 13);
 L.control.zoom({position:'bottomright'}).addTo(map);
 const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
-const bike = L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', {subdomains:'abc', maxZoom:19, attribution:'CyclOSM | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
-let base = store.get('base') === 'bike' ? bike : plain;
-const setBase = l => { map.removeLayer(base); base = l; base.addTo(map); base.bringToBack(); $('lyBike').setAttribute('aria-pressed', base === bike); };
+let base = plain;
+const setBase = l => { map.removeLayer(base); base = l; base.addTo(map); base.bringToBack(); };
 // if a map background fails to load, fall back to the next provider
-const chain = [plain, osm, bike];
+const chain = [plain, osm];
 chain.forEach(l => { l._bad = 0; l._ok = 0; l.on('tileload', () => l._ok++); l.on('tileerror', () => { if (l !== base || l._ok || ++l._bad < 4) return; const next = chain.find(x => x !== l && !x._bad); if (next) setBase(next); }); });
 base.addTo(map);
-$('lyBike').setAttribute('aria-pressed', base === bike);
-$('lyBike').onclick = () => { setBase(base === bike ? plain : bike); store.set('base', base === bike ? 'bike' : 'plain'); };
 
 /* ---------- route colour ---------- */
 function setRC(c){
@@ -684,9 +681,8 @@ function navView(on){
     st.inset = 'auto'; st.left = (cx - rad) + 'px'; st.top = (cy - rad) + 'px'; st.width = st.height = rad * 2 + 'px';
     st.transform = `rotate(${ride.rot}deg)`;
   } else { st.inset = st.left = st.top = st.width = st.height = st.transform = ''; ride.rot = 0; }
-  // while riding only the route is shown: no path quality lines and no bike map (its cycle paths are drawn in blue)
-  if (on) { map.removeLayer(qLayer); if (base === bike) { ride.base = bike; setBase(plain); } }
-  else { qLayer.addTo(map); if (ride.base) { setBase(ride.base); ride.base = null; } }
+  // while riding only the route is shown, without the path quality lines
+  if (on) map.removeLayer(qLayer); else qLayer.addTo(map);
   GESTURES.forEach(g => map[g] && map[g][on ? 'disable' : 'enable']());
   map.closePopup();
   map.invalidateSize({animate:false});
