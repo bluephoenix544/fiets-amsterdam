@@ -80,7 +80,12 @@ details dd{margin:0}
 .foot a{color:inherit}
 .pin{width:22px;height:22px;border-radius:50%;background:#fff;border:5px solid #111;box-shadow:0 2px 6px rgba(0,0,0,.4)}
 .pin.b{background:var(--red);border-color:#fff;border-radius:5px;transform:rotate(45deg)}
-.me{width:18px;height:18px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.25)}
+.me{width:18px;height:18px;margin:6px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.25)}
+.me i{display:none}
+.nav .me{width:30px;height:30px;margin:0;border:0;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.45);position:relative;transition:transform .6s linear}
+.nav .me i{display:block;position:absolute;left:7px;top:4px;border:8px solid transparent;border-top:0;border-bottom:19px solid #2563eb}
+.nav #map{transition:transform .6s linear;transform-origin:50% 50%}
+.nav .layers,.nav .qstat,.nav .leaflet-control-container{display:none}
 .layers{position:fixed;z-index:500;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .layers button{background:var(--bg);box-shadow:0 2px 8px rgba(0,0,0,.2);font-size:14px}
 .layers button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -111,8 +116,10 @@ details dd{margin:0}
 .rain i.ride{outline:2px solid var(--ink);outline-offset:1px}
 .rainx{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
 .go{width:100%;margin-top:12px;background:var(--ink);color:var(--bg);font-size:17px}
-.ridebar{display:none;align-items:center;gap:8px}
-.ridebar .big{flex:1;font-size:28px}
+.ridebar{display:none;align-items:center;gap:8px;flex-wrap:wrap}
+.ridebar .big{flex:1 0 100%;font-size:30px;margin-bottom:4px}
+.ridebar #recenter{flex:1}
+.riding #out,.riding #wx{display:none}
 .riding .ridebar{display:flex}
 .riding .hide-ride{display:none}
 .stop{background:var(--red);color:#fff}
@@ -127,12 +134,17 @@ details dd{margin:0}
 .dirs li b{white-space:nowrap;color:var(--mute);font-weight:500}
 .next{display:none;gap:10px;align-items:center;font-size:18px;font-weight:600;margin-top:8px;padding:10px 12px;background:var(--soft);border-radius:10px}
 .next i{font-size:24px}
-.riding .next:not([hidden]){display:flex}
+.riding .next:not([hidden]){display:flex;position:fixed;z-index:600;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));margin:0;background:#00693e;color:#fff;font-size:20px;padding:14px 16px;border-radius:14px;box-shadow:0 4px 16px rgba(0,0,0,.3)}
+.riding .next i{font-size:34px;width:36px;line-height:1}
+.riding .next b{font-weight:700;margin-right:6px}
+@media(min-width:701px){.riding .next:not([hidden]){left:422px;max-width:520px}}
 .park{width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;font:700 13px/22px Barlow,system-ui,sans-serif;text-align:center;border:1px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .lights{margin:6px 0 0;font-size:14px;color:var(--mute)}
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:var(--soft);padding:4px;border-radius:12px;margin:0 0 10px}
 .seg button{background:transparent;min-height:36px;font-size:15px}
 .seg button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.navattr{display:none;font-size:11px;color:var(--mute);margin:6px 0 0}
+.riding .navattr{display:block}
 </style>
 </head>
 <body>
@@ -150,10 +162,13 @@ details dd{margin:0}
   <div class="brand hide-ride"><div class="xxx"><i></i><i></i><i></i></div><h1>Fiets Amsterdam</h1></div>
   <div class="ridebar">
     <div class="big" id="left">…</div>
-    <button id="recenter" hidden>Recenter</button>
+    <button class="icon" id="zout" aria-label="Zoom out">−</button>
+    <button class="icon" id="zin" aria-label="Zoom in">+</button>
+    <button id="recenter">Overview</button>
     <button class="stop" id="stop">Stop</button>
   </div>
   <div class="next" id="next" hidden></div>
+  <p class="navattr">Map &copy; OpenStreetMap contributors, &copy; CARTO</p>
   <div class="hide-ride">
   <div class="field"><span class="dot" aria-hidden="true"></span>
     <input type="text" id="from" placeholder="Start, or tap the map" autocomplete="off" aria-label="Start">

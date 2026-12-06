@@ -372,7 +372,8 @@ $('swap').onclick = () => {
 const me = {pin:null, pos:null, acc:0, watch:null};
 function onPos(p){
   me.pos = [p.coords.latitude, p.coords.longitude]; me.acc = p.coords.accuracy || 0;
-  if (me.pin) me.pin.setLatLng(me.pos); else me.pin = L.marker(me.pos, {icon: L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[18,18], iconAnchor:[9,9]}), interactive:false, zIndexOffset:2000}).addTo(map);
+  me.speed = p.coords.speed || 0; me.heading = typeof p.coords.heading === 'number' && !isNaN(p.coords.heading) ? p.coords.heading : null;
+  if (me.pin) me.pin.setLatLng(me.pos); else me.pin = L.marker(me.pos, {icon: L.divIcon({className:'', html:'<div class="me"><i></i></div>', iconSize:[30,30], iconAnchor:[15,15]}), interactive:false, zIndexOffset:2000}).addTo(map);
   if (ride.on) rideTick();
 }
 function watchMe(){
@@ -656,21 +657,49 @@ async function share(btn){
 }
 
 /* ---------- ride mode: follow your position, show what is left, reroute when you leave the route ---------- */
-const ride = {on:false, follow:true, off:0, last:0, lock:null};
+const ride = {on:false, follow:true, off:0, last:0, lock:null, rot:0};
+const GESTURES = ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom', 'keyboard'];
+// Navigation view: the map is drawn on a larger square that turns around your position, so the way ahead always points up.
+// You sit below the middle of the free part of the screen, which leaves more room for what is coming.
+function navView(on){
+  const el = $('map'), st = el.style;
+  document.body.classList.toggle('nav', on);
+  if (on) {
+    const w = innerWidth, h = innerHeight, wide = w > 700;
+    const cx = wide ? (w + 420) / 2 : w / 2, cy = wide ? h * 0.68 : h * 0.6;
+    const rad = Math.ceil(Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy))) + 20;
+    st.inset = 'auto'; st.left = (cx - rad) + 'px'; st.top = (cy - rad) + 'px'; st.width = st.height = rad * 2 + 'px';
+    st.transform = `rotate(${ride.rot}deg)`;
+  } else { st.inset = st.left = st.top = st.width = st.height = st.transform = ''; ride.rot = 0; }
+  GESTURES.forEach(g => map[g] && map[g][on ? 'disable' : 'enable']());
+  map.closePopup();
+  map.invalidateSize({animate:false});
+}
+// turn the map so that this compass bearing points up, taking the short way round
+function turnMap(deg){
+  ride.rot += ((-deg - ride.rot + 540) % 360) - 180;
+  $('map').style.transform = `rotate(${ride.rot}deg)`;
+  const arrow = me.pin && me.pin.getElement() && me.pin.getElement().querySelector('.me');
+  if (arrow) arrow.style.transform = `rotate(${deg}deg)`;
+}
+async function keepAwake(){ try { if (ride.on && !ride.lock) { ride.lock = await navigator.wakeLock.request('screen'); ride.lock.addEventListener('release', () => { ride.lock = null; }); } } catch(e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
 function startRide(){
-  locate(async () => {
-    ride.on = true; ride.follow = true; ride.off = 0; ride.last = Date.now();
+  locate(() => {
+    ride.on = true; ride.follow = true; ride.off = 0; ride.last = Date.now(); ride.zoom = 18;
     const sel = choose(); if (sel) state.pick = sel.id;
-    $('panel').classList.add('riding'); $('recenter').hidden = true;
-    draw(); rideTick();
-    map.setView(me.pos, Math.max(map.getZoom(), 17));
-    try { ride.lock = await navigator.wakeLock.request('screen'); } catch(e) {}
+    $('panel').classList.add('riding'); $('recenter').textContent = 'Overview';
+    draw(); navView(true);
+    map.setView(me.pos, ride.zoom, {animate:false});
+    rideTick(); keepAwake();
   });
 }
 function stopRide(msg){
-  ride.on = false; $('panel').classList.remove('riding');
+  ride.on = false; $('panel').classList.remove('riding'); $('next').hidden = true;
+  navView(false);
   try { if (ride.lock) ride.lock.release(); } catch(e) {} ride.lock = null;
   draw(); render();
+  const r = choose(); if (r) fit(r);
   if (msg) showMsg(msg);
 }
 function rideTick(){
@@ -681,8 +710,14 @@ function rideTick(){
   $('left').innerHTML = `${fmtT(left / SPEED)}<em>${fmtD(left)} left</em>`;
   const nx = (r.steps || []).find(s => s.i >= bi && s.turn !== 'start');
   $('next').hidden = !nx;
-  if (nx) { const dn = Math.max(0, r.cum[nx.i] - r.cum[bi] + dist(me.pos, r.coords[bi])); $('next').innerHTML = `<i>${ARROW[nx.turn]}</i><span>${dn < 25 ? '' : 'In ' + fmtD(dn) + ': '}${esc(stepText(nx))}</span>`; }
-  if (ride.follow) map.panTo(me.pos, {animate:true});
+  if (nx) { const dn = Math.max(0, r.cum[nx.i] - r.cum[bi] + dist(me.pos, r.coords[bi])); $('next').innerHTML = `<i>${ARROW[nx.turn]}</i><span>${dn < 25 ? '' : '<b>' + fmtD(dn) + '</b> '}${esc(stepText(nx))}</span>`; }
+  if (ride.follow) {
+    // which way is "ahead": the phone's own heading when you are moving, otherwise the direction of the route about 30 m on
+    let k = bi; while (k < r.coords.length - 1 && r.cum[k] - r.cum[bi] < 30) k++;
+    const ahead = dist(me.pos, r.coords[k]) > 5 ? bearing(me.pos, r.coords[k]) : bearing(r.coords[bi - 1], r.coords[bi]);
+    turnMap(me.heading !== null && me.speed > 2 && bd < 40 ? me.heading : ahead);
+    map.setView(me.pos, ride.zoom, {animate:true, duration:0.8});
+  }
   if (dist(me.pos, r.coords[r.coords.length - 1]) < 30) return stopRide('You have arrived.');
   // off the route for a few fixes in a row: plan again from where you are
   ride.off = bd > 60 && me.acc < 40 ? ride.off + 1 : 0;
@@ -692,9 +727,17 @@ function rideTick(){
     route({quiet:true});
   }
 }
-map.on('dragstart', () => { if (ride.on) { ride.follow = false; $('recenter').hidden = false; } });
-$('recenter').onclick = () => { ride.follow = true; $('recenter').hidden = true; if (me.pos) map.setView(me.pos, Math.max(map.getZoom(), 17)); };
+// Overview shows the whole route, north up, and lets you move the map; Recenter goes back to following you
+$('recenter').onclick = () => {
+  ride.follow = !ride.follow; $('recenter').textContent = ride.follow ? 'Overview' : 'Recenter';
+  navView(ride.follow);
+  const r = choose();
+  if (ride.follow) { if (me.pos) map.setView(me.pos, ride.zoom, {animate:false}); rideTick(); } else if (r) fit(r);
+};
+$('zin').onclick = () => { ride.zoom = Math.min(19, ride.zoom + 1); if (ride.follow) map.setZoom(ride.zoom); else map.zoomIn(); };
+$('zout').onclick = () => { ride.zoom = Math.max(14, ride.zoom - 1); if (ride.follow) map.setZoom(ride.zoom); else map.zoomOut(); };
 $('stop').onclick = () => stopRide();
+addEventListener('resize', () => { if (ride.on && ride.follow) navView(true); });
 
 /* ---------- weather: rain per 15 minutes and wind, from Open-Meteo ---------- */
 const wx = {key:'', at:0, data:null, wait:null};
