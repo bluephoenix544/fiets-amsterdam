@@ -4,7 +4,8 @@ const BBOX = '4.70,52.25,5.10,52.45';
 const GC = {5:'#00693e', 4:'#4caf50', 3:'#a8d672', 2:'#f59e0b', 1:'#dc2626', f:'#2563eb'};
 const GN = {5:'Top', 4:'Great', 3:'Good', 2:'Fair', 1:'Poor', f:'Ferry'};
 const LEVELS = [5, 4, 3, 2, 1, 'f'];
-const SPEED = 15 / 3.6;            // average city cycling speed, m/s
+const SPEEDS = {bike: 15 / 3.6, ebike: 21 / 3.6};   // average city speed in m/s, stops not included
+let SPEED = SPEEDS.bike;
 const FERRY_WAIT = 300;            // seconds
 const LIGHT_WAIT = 20;             // average seconds lost per traffic light
 const $ = id => document.getElementById(id);
@@ -193,7 +194,7 @@ function inPark(pts, parks){
 /* ---------- map ---------- */
 const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView(AMS, 13);
 L.control.zoom({position:'bottomright'}).addTo(map);
-const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
+const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
 const bike = L.tileLayer('https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png', {subdomains:'abc', maxZoom:19, attribution:'CyclOSM | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'});
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
 let base = store.get('base') === 'bike' ? bike : plain;
@@ -215,11 +216,14 @@ function drawQuality(){
   qLayer.clearLayers();
   const byG = {1:[], 2:[], 3:[], 4:[], 5:[], f:[]};
   for (const w of q.ways) byG[grade(w.t, {tram: w.road && alongTram(w.pts), green: w.green, route: w.route, highway: w.highway || (city.ready && city.chw.share(w.pts, 6) >= 0.6), mainNear: w.mainNear}).g].push(w.pts);
-  const thin = q.level < 2;
+  const thin = q.level < 2, dim = q.dim;
+  // with a route on the map the street colours step back: thin and faint, so the route stands out
   // draw worst first so the best paths sit on top where they meet
-  for (const g of [1, 2, 3, 4, 5, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: g === 5 ? (thin ? 4.5 : 6) : thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity: g === 5 ? 1 : .85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
+  for (const g of [1, 2, 3, 4, 5, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: dim ? (g === 5 ? 3 : 2) : g === 5 ? (thin ? 4.5 : 6) : thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity: dim ? .35 : g === 5 ? 1 : .85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
   // traffic lights as small dark dots
-  for (const p of q.lights || []) L.circleMarker(p, {radius:3, color:'#fff', weight:1, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(qLayer);
+  if (!dim) for (const p of q.lights || []) L.circleMarker(p, {radius:3, color:'#fff', weight:1, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(qLayer);
+  if (dim) qMsg('Street colours are faded while a route is shown.');
+  if (state.routes.length) draw();   // keep the route on top of the street colours
 }
 async function loadQuality(){
   if (!q.on) return;
@@ -383,6 +387,12 @@ function locate(then){
 }
 $('locate').onclick = () => locate(() => { setPoint('from', me.pos[0], me.pos[1], 'My location'); if (!state.to) map.setView(me.pos, 15); route(); });
 
+const setBike = kind => {
+  SPEED = SPEEDS[kind] || SPEEDS.bike; store.set('bike', kind);
+  document.querySelectorAll('#bike button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === kind));
+  if (state.routes.length) { state.routes.forEach(summarize); state.routes.sort((x,y) => x.time - y.time); draw(); render(); if (ride.on) rideTick(); }
+};
+document.querySelectorAll('#bike button').forEach(b => b.onclick = () => setBike(b.dataset.k));
 $('w').value = state.w;
 $('w').oninput = () => { state.w = +$('w').value; store.set('w', state.w); state.pick = null; draw(); render(); };
 const showMsg = (t, err) => { $('out').innerHTML = `<p class="${err ? 'err' : 'hint'}">${esc(t)}</p>`; };
@@ -460,7 +470,7 @@ function choose(){
 
 async function route(opt = {}){
   state.pick = null;
-  if (!state.from || !state.to) { routeLayer.clearLayers(); parkLayer.clearLayers(); state.routes = []; renderWx(); return; }
+  if (!state.from || !state.to) { state.routes = []; routeLayer.clearLayers(); parkLayer.clearLayers(); if (q.dim) { q.dim = false; drawQuality(); } renderWx(); return; }
   const id = ++state.req;
   if (!opt.quiet) { state.routes = []; showMsg('Finding bike routes…'); }
   const found = [];
@@ -492,16 +502,18 @@ function fit(r){
 }
 
 function draw(){
-  routeLayer.clearLayers();
   const sel = choose();
+  if (!!sel !== !!q.dim) { q.dim = !!sel; if (q.ways) return drawQuality(); }   // drawQuality calls back into draw
+  routeLayer.clearLayers();
   if (!ride.on) state.routes.forEach(r => {
     if (r === sel) return;
-    L.polyline(r.coords, {color:'#4b5563', weight:5, opacity:.45}).on('click', e => { L.DomEvent.stop(e); state.pick = r.id; draw(); render(); }).addTo(routeLayer);
+    L.polyline(r.coords, {color:'#fff', weight:8, opacity:.9, interactive:false}).addTo(routeLayer);
+    L.polyline(r.coords, {color:'#6b7280', weight:5, opacity:.9, dashArray:'1 9'}).on('click', e => { L.DomEvent.stop(e); state.pick = r.id; draw(); render(); }).addTo(routeLayer);
   });
   if (!sel) return;
-  L.polyline(sel.coords, {color:'#111', weight:13, opacity:.9, interactive:false}).addTo(routeLayer);
-  L.polyline(sel.coords, {color:'#fff', weight:10, opacity:1, interactive:false}).addTo(routeLayer);
-  sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: GC[s.g], weight:7, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
+  L.polyline(sel.coords, {color:'#111', weight:16, opacity:1, interactive:false}).addTo(routeLayer);
+  L.polyline(sel.coords, {color:'#fff', weight:12, opacity:1, interactive:false}).addTo(routeLayer);
+  sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: GC[s.g], weight:8, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
   for (const p of sel.lights) L.circleMarker(p, {radius:4, color:'#fff', weight:1.5, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(routeLayer);
   // invisible wide line on top: tap the route to see why a part got its grade
   L.polyline(sel.coords, {color:'#000', weight:24, opacity:0.01}).on('click', e => { L.DomEvent.stop(e); explain(sel, e.latlng); }).addTo(routeLayer);
@@ -742,6 +754,7 @@ const saved = hp ? {from:{lat:hp[0], lng:hp[1]}, to:{lat:hp[2], lng:hp[3]}} : st
 if (saved && saved.from) setPoint('from', saved.from.lat, saved.from.lng, saved.from.label);
 if (saved && saved.to) setPoint('to', saved.to.lat, saved.to.lng, saved.to.label);
 window.fiets = {map};
+setBike(store.get('bike') === 'ebike' ? 'ebike' : 'bike');
 setQ(q.on);
 renderWx();
 if (hp) { reverse('from', L.latLng(hp[0], hp[1])); reverse('to', L.latLng(hp[2], hp[3])); }

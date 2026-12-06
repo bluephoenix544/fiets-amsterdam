@@ -130,6 +130,9 @@ details dd{margin:0}
 .riding .next:not([hidden]){display:flex}
 .park{width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;font:700 13px/22px Barlow,system-ui,sans-serif;text-align:center;border:1px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 .lights{margin:6px 0 0;font-size:14px;color:var(--mute)}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:var(--soft);padding:4px;border-radius:12px;margin:0 0 10px}
+.seg button{background:transparent;min-height:36px;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.15)}
 </style>
 </head>
 <body>
@@ -161,6 +164,7 @@ details dd{margin:0}
     <button class="icon" id="swap" title="Swap start and destination" aria-label="Swap start and destination">⇅</button>
     <ul class="sugg" id="toS"></ul></div>
   <div class="chips hide-min" id="chips"></div>
+  <div class="seg hide-min" id="bike" role="group" aria-label="Kind of bike"><button data-k="bike" aria-pressed="true">Bike</button><button data-k="ebike" aria-pressed="false">E-bike</button></div>
   <div class="pref hide-min">
     <label for="w"><span>Shortest</span><span>Best paths</span></label>
     <input type="range" id="w" min="0" max="4" step="1" value="2" aria-label="Trade-off between shortest route and best cycle paths">
