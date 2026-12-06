@@ -22,7 +22,7 @@
    LAYOUT: map fills screen; panel left on desktop, bottom sheet on phone */
 :root{--bg:#fff;--ink:#111;--mute:#5c5c66;--line:#e3e3e8;--soft:#f5f5f7}
 @supports (color:light-dark(#fff,#000)){:root{color-scheme:light dark;--bg:light-dark(#fff,#16161a);--ink:light-dark(#111,#f2f2f2);--mute:light-dark(#5c5c66,#a6a6b0);--line:light-dark(#e3e3e8,#2c2c33);--soft:light-dark(#f5f5f7,#202026)}}
-:root{--red:#e3001b;--g4:#15803d;--g3:#6cc04a;--g2:#f59e0b;--g1:#dc2626;--gf:#2563eb}
+:root{--red:#e3001b;--g5:#00693e;--g4:#4caf50;--g3:#a8d672;--g2:#f59e0b;--g1:#dc2626;--gf:#2563eb}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
@@ -138,7 +138,7 @@ details dd{margin:0}
   <button id="lyBike" aria-pressed="false" title="CyclOSM bike map as background">Bike map</button>
 </div>
 <div class="qstat" id="qstat">
-  <div class="legend"><span style="--c:var(--g4)">Great</span><span style="--c:var(--g3)">Good</span><span style="--c:var(--g2)">Fair</span><span style="--c:var(--g1)">Poor</span><span style="--c:var(--gf)">Ferry</span></div>
+  <div class="legend"><span style="--c:var(--g5)">Top</span><span style="--c:var(--g4)">Great</span><span style="--c:var(--g3)">Good</span><span style="--c:var(--g2)">Fair</span><span style="--c:var(--g1)">Poor</span><span style="--c:var(--gf)">Ferry</span></div>
   <p id="qmsg">Zoom in to see path quality.</p>
 </div>
 <section class="panel" id="panel">
@@ -169,13 +169,14 @@ details dd{margin:0}
   <div class="wx hide-min" id="wx" hidden></div>
   <details class="hide-min hide-ride"><summary>What makes a path good or bad?</summary>
     <dl>
-      <dt style="background:var(--g4)"></dt><dd><b>Great:</b> a separate fietspad away from cars, or a fietsstraat where cars are guests, with a smooth surface.</dd>
-      <dt style="background:var(--g3)"></dt><dd><b>Good:</b> a bike track beside the road with a kerb or gap between you and traffic, or a quiet 30 km/h street.</dd>
-      <dt style="background:var(--g2)"></dt><dd><b>Fair:</b> a painted bike lane on the road, a street of unknown speed, or a path shared with pedestrians.</dd>
+      <dt style="background:var(--g5)"></dt><dd><b>Top:</b> a car-free, smooth path away from traffic that is also a pleasure to ride: through a park such as the Vondelpark, along the water, or on a signed bike route or bike highway.</dd>
+      <dt style="background:var(--g4)"></dt><dd><b>Great:</b> any other separate fietspad or car-free path, or a fietsstraat where cars are guests.</dd>
+      <dt style="background:var(--g3)"></dt><dd><b>Good:</b> a bike track beside the road, or a quiet 30 km/h street.</dd>
+      <dt style="background:var(--g2)"></dt><dd><b>Fair:</b> a painted bike lane on the road, a street of unknown speed, or a pedestrian area.</dd>
       <dt style="background:var(--g1)"></dt><dd><b>Poor:</b> a busy road without bike facilities, tram tracks in the street, cobblestones, or an unpaved surface.</dd>
       <dt style="background:var(--gf)"></dt><dd><b>Ferry:</b> the free GVB ferries over the IJ. The time includes about 5 minutes of waiting.</dd>
     </dl>
-    Grades come from OpenStreetMap data: the kind of street, bike lanes and tracks, surface, speed limit and where the tram tracks run. Tap a part of your route to see why it got its grade. A street with a separate bike path beside it isn't drawn, because the path itself is.
+    <b>Where the grades come from.</b> Every street is graded from OpenStreetMap, the open map that volunteers keep up to date: the kind of path, whether cars are allowed, the surface, the speed limit, park outlines, tram rails and the signed bike route network. On your route, BRouter adds how green, how close to water and how close to traffic noise each stretch is. Tap a part of your route to see why it got its grade.
   </details>
   <p class="foot hide-min hide-ride">Routes by <a href="https://brouter.de/" target="_blank" rel="noopener">BRouter</a>, path data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> via Overpass, search by <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>, weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</p>
 </section>

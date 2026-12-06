@@ -1,8 +1,9 @@
 {
 const AMS = [52.3676, 4.9041];
 const BBOX = '4.70,52.25,5.10,52.45';
-const GC = {4:'#15803d', 3:'#6cc04a', 2:'#f59e0b', 1:'#dc2626', f:'#2563eb'};
-const GN = {4:'Great', 3:'Good', 2:'Fair', 1:'Poor', f:'Ferry'};
+const GC = {5:'#00693e', 4:'#4caf50', 3:'#a8d672', 2:'#f59e0b', 1:'#dc2626', f:'#2563eb'};
+const GN = {5:'Top', 4:'Great', 3:'Good', 2:'Fair', 1:'Poor', f:'Ferry'};
+const LEVELS = [5, 4, 3, 2, 1, 'f'];
 const SPEED = 15 / 3.6;            // average city cycling speed, m/s
 const FERRY_WAIT = 300;            // seconds
 const $ = id => document.getElementById(id);
@@ -21,27 +22,31 @@ const lineLen = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += di
 
 /* ---------- path quality grading from OSM tags ---------- */
 const SIDES = ['cycleway','cycleway:both','cycleway:right','cycleway:left'];
-function grade(t, tramNear){
+// ctx carries what the tags alone cannot tell: tram rails in the street, inside a park, on a signed bike route, next to a main road
+function grade(t, ctx = {}){
   const hw = t.highway || '', notes = [];
   if (t.route === 'ferry') return {g:'f', notes, what:'Ferry'};
   if (hw === 'steps') return {g:1, notes:['steps'], what:'Stairs'};
   const cy = SIDES.map(k => t[k]).filter(Boolean).join(' ');
   const surf = t.surface || '', smooth = t.smoothness || '';
   const speed = parseInt(t.maxspeed) || 0;
-  const tram = tramNear || /tram/.test(t.embedded_rails || '') || t.railway === 'tram';
-  const designated = /designated/.test(t.bicycle || '');
-  const sep = hw === 'cycleway' || (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') || (hw === 'footway' && designated);
+  const cls = k => parseInt(t['estimated_' + k + '_class']) || 0;   // BRouter's estimates of green, water and traffic noise around a way
+  const tram = ctx.tram || /tram|yes/.test(t.embedded_rails || '') || t.railway === 'tram';
+  const green = ctx.green || cls('forest') >= 3, water = cls('river') >= 3;
+  const signed = ctx.route || ['icn','ncn','rcn','lcn'].some(n => t['route_bicycle_' + n] === 'yes' || t[n] === 'yes');
+  const noisy = ctx.mainNear || cls('noise') >= 2;
+  const bikeOk = /yes|designated|permissive/.test(t.bicycle || '');
+  const paved = /^(asphalt|concrete|paved|paving_stones)/.test(surf) || /^(excellent|good)$/.test(smooth);
+  const carfree = hw === 'cycleway' || (/^(pedestrian|path|footway|track|bridleway)$/.test(hw) && bikeOk);
   const street = t.cyclestreet === 'yes' || t.bicycle_road === 'yes';
   const track = /(^|\s)(opposite_)?track/.test(cy);
   const lane = /(^|\s)(opposite_)?lane/.test(cy);
   const busy = /^(primary|secondary|trunk)/.test(hw), mid = /^tertiary/.test(hw);
   let g, what;
   if (t.bicycle === 'dismount') { g = 1; what = 'You have to walk your bike here'; notes.push('dismount'); }
-  else if (sep) {
-    if (hw !== 'cycleway' && !designated) { g = 2; what = 'Path that is not a marked bike path'; }
-    else { g = 4; what = 'Separate bike path'; }
-    if (t.segregated === 'no' && /designated|yes/.test(t.foot || '')) { g = Math.min(g, 3); what = 'Bike path shared with pedestrians'; notes.push('walkers'); }
-  }
+  else if (hw === 'cycleway') { g = 4; what = 'Separate bike path'; }
+  else if (carfree) { g = paved ? 4 : 3; what = 'Car-free path, shared with pedestrians'; }
+  else if (/^(path|track|bridleway)$/.test(hw) && t.bicycle !== 'no') { g = 2; what = 'Path that is not a marked bike path'; }
   else if (street) { g = 4; what = 'Fietsstraat, cars are guests'; }
   else if (track) { g = 3; what = 'Bike track beside the road'; }
   else if (hw === 'living_street') { g = 3; what = 'Woonerf with walking-pace traffic'; }
@@ -55,7 +60,12 @@ function grade(t, tramNear){
   if (/sett|cobblestone/.test(surf)) { g--; notes.push('cobbles'); }
   else if (/gravel|dirt|ground|grass|sand|unpaved|compacted|earth|mud/.test(surf)) { g--; notes.push('unpaved'); }
   else if (/^(bad|very_bad|horrible|very_horrible|impassable)$/.test(smooth)) { g--; notes.push('bumpy'); }
-  if (tram && !sep && !track) { g = lane ? Math.min(g, 2) : 1; notes.push('tram'); }
+  if (tram && !carfree && !track) { g = lane ? Math.min(g, 2) : 1; notes.push('tram'); }
+  // top routes: car-free and comfortable, away from traffic, and somewhere you would choose to ride
+  if (g === 4 && !noisy) {
+    const why = green ? 'through a park' : water ? 'along the water' : signed ? 'on a signed bike route' : (parseFloat(t.width) >= 3.5 ? 'extra wide' : '');
+    if (why) { g = 5; what += ', ' + why; }
+  }
   return {g: Math.max(1, g), notes, what, speed, surf: surf.replace(/_/g, ' ')};
 }
 const parseTags = s => Object.fromEntries(String(s).split(/\s+/).filter(x => x.includes('=')).map(x => { const i = x.indexOf('='); return [x.slice(0,i), x.slice(i+1)]; }));
@@ -76,37 +86,78 @@ async function overpass(query, signal){
   throw last;
 }
 
-/* ---------- tram tracks: loaded once, used to flag streets where you ride between the rails ---------- */
-const tram = {ready:false, wait:null, grid:new Map()};
+/* ---------- "is this point near one of these lines?" on a grid, used for tram rails and main roads ---------- */
 const CELL = 0.0005;
-const cellKey = (la, lo) => Math.floor(la / CELL) + ':' + Math.floor(lo / CELL);
+function makeGrid(){
+  const cells = new Map();
+  return {
+    add(a, b){
+      const s = [a, b];
+      const y0 = Math.floor(Math.min(a[0], b[0]) / CELL) - 1, y1 = Math.floor(Math.max(a[0], b[0]) / CELL) + 1;
+      const x0 = Math.floor(Math.min(a[1], b[1]) / CELL) - 1, x1 = Math.floor(Math.max(a[1], b[1]) / CELL) + 1;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const k = y + ':' + x; (cells.get(k) || cells.set(k, []).get(k)).push(s); }
+    },
+    near(p, max){ return (cells.get(Math.floor(p[0] / CELL) + ':' + Math.floor(p[1] / CELL)) || []).some(s => segDist(p, s[0], s[1]) < max); },
+    // share of the line that runs within max metres of the grid's lines
+    share(pts, max){
+      let n = 0, hit = 0;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i-1], b = pts[i], steps = Math.max(1, Math.round(dist(a, b) / 12));
+        for (let k = 0; k < steps; k++) { const f = (k + .5) / steps; n++; if (this.near([a[0] + (b[0]-a[0]) * f, a[1] + (b[1]-a[1]) * f], max)) hit++; }
+      }
+      return n ? hit / n : 0;
+    }
+  };
+}
+
+/* ---------- tram tracks: loaded once, used to flag streets where you ride between the rails ---------- */
+const tram = {ready:false, wait:null, grid:makeGrid()};
 function loadTram(){
   if (tram.wait) return tram.wait;
   tram.wait = overpass('[out:json][timeout:40];way["railway"="tram"](52.27,4.72,52.44,5.05);out geom;').then(j => {
     for (const w of j.elements || []) {
       const g = w.geometry || []; if ((w.tags || {}).service === 'yard') continue;
-      for (let i = 1; i < g.length; i++) {
-        const a = [g[i-1].lat, g[i-1].lon], b = [g[i].lat, g[i].lon], s = [a, b];
-        const y0 = Math.floor(Math.min(a[0], b[0]) / CELL) - 1, y1 = Math.floor(Math.max(a[0], b[0]) / CELL) + 1;
-        const x0 = Math.floor(Math.min(a[1], b[1]) / CELL) - 1, x1 = Math.floor(Math.max(a[1], b[1]) / CELL) + 1;
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const k = y + ':' + x; (tram.grid.get(k) || tram.grid.set(k, []).get(k)).push(s); }
-      }
+      for (let i = 1; i < g.length; i++) tram.grid.add([g[i-1].lat, g[i-1].lon], [g[i].lat, g[i].lon]);
     }
     tram.ready = true;
   }).catch(() => { tram.wait = null; });
   return tram.wait;
 }
-const nearTram = p => (tram.grid.get(cellKey(p[0], p[1])) || []).some(s => segDist(p, s[0], s[1]) < 4);
 // true when most of the line runs along the rails (crossing a tram line does not count)
-function alongTram(pts){
-  if (!tram.ready || pts.length < 2) return false;
-  let n = 0, hit = 0, len = 0;
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i-1], b = pts[i], d = dist(a, b), steps = Math.max(1, Math.round(d / 12));
-    len += d;
-    for (let k = 0; k < steps; k++) { const f = (k + .5) / steps; n++; if (nearTram([a[0] + (b[0]-a[0]) * f, a[1] + (b[1]-a[1]) * f])) hit++; }
+const alongTram = pts => tram.ready && pts.length > 1 && lineLen(pts) >= 30 && tram.grid.share(pts, 4) >= 0.6;
+
+/* ---------- parks: outlines from OpenStreetMap, to know which paths run through green ---------- */
+function ringsOf(e){
+  const rings = [], open = [];
+  const lines = e.type === 'way' ? [e.geometry || []] : (e.members || []).filter(m => m.type === 'way' && m.role !== 'inner' && m.geometry).map(m => m.geometry);
+  for (const g of lines) { const pts = g.map(p => [p.lat, p.lon]); if (pts.length < 2) continue; const a = pts[0], b = pts[pts.length-1]; (a[0] === b[0] && a[1] === b[1] ? rings : open).push(pts); }
+  // stitch the open pieces of a multipolygon into closed rings
+  while (open.length) {
+    let cur = open.pop(), grew = true;
+    while (grew) {
+      grew = false;
+      for (let i = 0; i < open.length; i++) {
+        const o = open[i], end = cur[cur.length-1], same = (p, q) => p[0] === q[0] && p[1] === q[1];
+        if (same(end, o[0])) cur = cur.concat(o.slice(1)); else if (same(end, o[o.length-1])) cur = cur.concat(o.slice(0, -1).reverse()); else continue;
+        open.splice(i, 1); grew = true; break;
+      }
+    }
+    if (cur.length > 3) rings.push(cur);
   }
-  return len >= 30 && hit / n >= 0.6;
+  return rings.map(pts => { let s = 90, n = -90, w = 180, x = -180; for (const p of pts) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); x = Math.max(x, p[1]); } return {pts, s, n, w, x}; });
+}
+function inRing(p, r){
+  if (p[0] < r.s || p[0] > r.n || p[1] < r.w || p[1] > r.x) return false;
+  let inside = false;
+  for (let i = 0, j = r.pts.length - 1; i < r.pts.length; j = i++) { const a = r.pts[i], b = r.pts[j]; if ((a[0] > p[0]) !== (b[0] > p[0]) && p[1] < (b[1] - a[1]) * (p[0] - a[0]) / (b[0] - a[0]) + a[1]) inside = !inside; }
+  return inside;
+}
+// most of the way lies inside a park
+function inPark(pts, parks){
+  if (!parks.length) return false;
+  const probe = [pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]];
+  if (pts.length === 2) probe[1] = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+  return probe.filter(p => parks.some(r => inRing(p, r))).length >= 2;
 }
 
 /* ---------- map ---------- */
@@ -132,37 +183,44 @@ function qMsg(t){ $('qmsg').textContent = t; }
 function drawQuality(){
   if (!q.ways) return;
   qLayer.clearLayers();
-  const byG = {1:[], 2:[], 3:[], 4:[], f:[]};
-  for (const w of q.ways) byG[grade(w.t, w.road && alongTram(w.pts)).g].push(w.pts);
+  const byG = {1:[], 2:[], 3:[], 4:[], 5:[], f:[]};
+  for (const w of q.ways) byG[grade(w.t, {tram: w.road && alongTram(w.pts), green: w.green, route: w.route, mainNear: w.mainNear}).g].push(w.pts);
   const thin = q.level < 2;
-  // draw worst first so good paths sit on top where they meet
-  for (const g of [1, 2, 3, 4, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity:.85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
+  // draw worst first so the best paths sit on top where they meet
+  for (const g of [1, 2, 3, 4, 5, 'f']) if (byG[g].length) L.polyline(byG[g], {color:GC[g], weight: g === 5 ? (thin ? 4.5 : 6) : thin ? 2.5 : (g === 4 || g === 'f' ? 4 : 3.5), opacity: g === 5 ? 1 : .85, dashArray: g === 'f' ? '2 7' : null, interactive:false}).addTo(qLayer);
 }
 async function loadQuality(){
   if (!q.on) return;
   const z = map.getZoom();
   if (z < MINZ) { qMsg('Zoom in to see path quality.'); return; }
   const level = z >= FULLZ ? 2 : 1, v = map.getBounds();
-  const done = () => qMsg(level === 2 || q.level === 2 ? 'Every street coloured by cycling quality.' : 'Bike paths and main roads. Zoom in for every street.');
+  const done = () => qMsg(level === 2 || q.level === 2 ? 'Every street coloured by cycling quality. Thick dark green lines are the top routes.' : 'Bike paths and main roads. Zoom in for every street.');
   if (q.loaded && q.loaded.contains(v) && q.level >= level) return done();
   const b = v.pad(level === 2 ? 0.4 : 0.15);
   if (q.ctrl) q.ctrl.abort();
   const ctrl = q.ctrl = new AbortController();
   qMsg('Loading path quality…');
   const bb = `${b.getSouth().toFixed(5)},${b.getWest().toFixed(5)},${b.getNorth().toFixed(5)},${b.getEast().toFixed(5)}`;
-  const kinds = level === 2 ? 'cycleway|path|track|living_street|residential|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|pedestrian|service' : 'cycleway|tertiary|secondary|primary';
-  const query = `[out:json][timeout:25];(way["highway"~"^(${kinds})$"](${bb});${level === 2 ? `way["highway"="footway"]["bicycle"~"yes|designated"](${bb});` : ''}way["route"="ferry"](${bb}););out tags geom;`;
+  const kinds = level === 2 ? 'cycleway|path|track|living_street|residential|unclassified|tertiary|tertiary_link|secondary|secondary_link|primary|primary_link|pedestrian|service' : 'cycleway|pedestrian|tertiary|secondary|primary';
+  const query = `[out:json][timeout:30];(way["highway"~"^(${kinds})$"](${bb});${level === 2 ? `way["highway"="footway"]["bicycle"~"yes|designated"](${bb});` : ''}way["route"="ferry"](${bb}););out tags geom;(way["leisure"~"^(park|nature_reserve)$"](${bb});relation["leisure"~"^(park|nature_reserve)$"](${bb});way["landuse"~"^(forest|recreation_ground|village_green)$"](${bb});relation["landuse"~"^(forest|recreation_ground)$"](${bb}););out geom;relation["route"="bicycle"](${bb});way(r)(${bb});out ids;`;
   try {
     const j = await overpass(query, ctrl.signal);
     if (ctrl !== q.ctrl) return;
     q.ways = [];
+    const parks = [], onRoute = new Set(), main = makeGrid();
     for (const w of j.elements || []) {
-      const t = w.tags || {};
-      if (!w.geometry || t.bicycle === 'no' || t.bicycle === 'use_sidepath' || t.access === 'private') continue;
+      const t = w.tags;
+      if (!t) { if (w.type === 'way') onRoute.add(w.id); continue; }          // id-only rows: ways that belong to a signed bike route
+      if (!t.highway && t.route !== 'ferry') { parks.push(...ringsOf(w)); continue; } // park outlines
+      if (w.type !== 'way' || !w.geometry) continue;
+      const pts = w.geometry.map(p => [p.lat, p.lon]);
+      if (/^(primary|secondary|trunk)/.test(t.highway || '')) for (let i = 1; i < pts.length; i++) main.add(pts[i-1], pts[i]);
+      if (t.bicycle === 'no' || t.bicycle === 'use_sidepath' || t.access === 'private') continue;
       if (SIDES.some(k => t[k] === 'separate')) continue;
       if (t.highway === 'service' && (/parking_aisle|driveway|drive-through/.test(t.service || '') || (!t.name && !t.bicycle))) continue;
-      q.ways.push({t, pts: w.geometry.map(p => [p.lat, p.lon]), road: !/^(cycleway|path|track|footway)$/.test(t.highway || '')});
+      q.ways.push({id: w.id, t, pts, road: !/^(cycleway|path|track|footway|pedestrian)$/.test(t.highway || '')});
     }
+    for (const w of q.ways) { w.route = onRoute.has(w.id); if (!w.road) { w.green = inPark(w.pts, parks); w.mainNear = main.share(w.pts, 18) >= 0.5; } }
     q.loaded = b; q.level = level;
     drawQuality(); done();
     if (!tram.ready) loadTram().then(() => { if (tram.ready) drawQuality(); });
@@ -296,8 +354,24 @@ $('w').oninput = () => { state.w = +$('w').value; store.set('w', state.w); state
 const showMsg = (t, err) => { $('out').innerHTML = `<p class="${err ? 'err' : 'hint'}">${esc(t)}</p>`; };
 
 /* ---------- routing: several BRouter profiles, graded part by part ---------- */
-const CANDIDATES = [['fastbike',0], ['trekking',0], ['safety',0], ['trekking',1], ['safety',1]];
-async function fetchRoute(profile, alt){
+// Our own routing profile (fiets.brf) is uploaded to BRouter once per visit: it values park paths, water, quiet and signed
+// bike routes, and avoids tram rails, cobbles and main roads without a bike track. Two strengths: comfort and scenic.
+const BRF_V = 1;
+const custom = {ids:null, wait:null};
+function loadProfiles(){
+  if (custom.wait) return custom.wait;
+  const c = store.get('brf');
+  if (c && c.v === BRF_V && Date.now() - c.at < 2 * 3600e3) { custom.ids = c.ids; return custom.wait = Promise.resolve(); }
+  custom.wait = fetch('fiets.brf').then(r => { if (!r.ok) throw new Error('brf'); return r.text(); })
+    .then(txt => Promise.all([0.4, 1].map(p => fetch('https://brouter.de/brouter/profile', {method:'POST', body: txt.replace('assign pleasant = 1.0', 'assign pleasant = ' + p.toFixed(1))})
+      .then(r => r.json()).then(j => { if (!j.profileid || j.error) throw new Error(j.error || 'upload'); return j.profileid; }))))
+    .then(ids => { custom.ids = ids; store.set('brf', {v:BRF_V, at:Date.now(), ids}); })
+    .catch(() => { custom.ids = null; setTimeout(() => { custom.wait = null; }, 60000); });
+  return custom.wait;
+}
+function dropProfiles(){ custom.ids = null; custom.wait = null; store.set('brf', null); }
+const KIND = {fastbike:'Fastest', trekking:'Balanced', safety:'Quiet streets', comfort:'Comfort', scenic:'Scenic'};
+async function fetchRoute(profile, alt, kind = profile){
   const ll = `${state.from.lng.toFixed(6)},${state.from.lat.toFixed(6)}|${state.to.lng.toFixed(6)},${state.to.lat.toFixed(6)}`;
   const r = await fetch(`https://brouter.de/brouter?lonlats=${ll}&profile=${profile}&alternativeidx=${alt}&format=geojson`);
   if (!r.ok) throw new Error((await r.text()).slice(0, 140) || `HTTP ${r.status}`);
@@ -317,23 +391,24 @@ async function fetchRoute(profile, alt){
   }
   if (ci < coords.length - 1) { const pts = coords.slice(ci); parts.push({t:{}, d: lineLen(pts), pts}); }
   const cum = [0]; for (let i = 1; i < coords.length; i++) cum.push(cum[i-1] + dist(coords[i-1], coords[i]));
-  return summarize({id:`${profile}${alt}`, dist: +p['track-length'] || cum[cum.length-1], coords, cum, parts});
+  return summarize({id:`${kind}${alt}`, kind, dist: +p['track-length'] || cum[cum.length-1], coords, cum, parts});
 }
 // (re)grade a route from its parts; called again once the tram tracks are known
 function summarize(r){
-  const share = {1:0, 2:0, 3:0, 4:0, f:0}, warn = {}, segs = [];
+  const share = {1:0, 2:0, 3:0, 4:0, 5:0, f:0}, warn = {}, segs = [];
   for (const pt of r.parts) {
-    const gr = pt.gr = grade(pt.t, alongTram(pt.pts));
+    const gr = pt.gr = grade(pt.t, {tram: alongTram(pt.pts)});
     share[gr.g] += pt.d;
     for (const n of gr.notes) warn[n] = (warn[n] || 0) + pt.d;
     const last = segs[segs.length - 1];
     if (last && last.g === gr.g) last.pts.push(...pt.pts.slice(1)); else segs.push({g: gr.g, pts: pt.pts.slice()});
   }
   const ferries = segs.filter(s => s.g === 'f').length;
-  const graded = share[1] + share[2] + share[3] + share[4];
+  const graded = share[1] + share[2] + share[3] + share[4] + share[5];
   r.time = (r.dist - share.f) / SPEED + share.f / 3 + ferries * FERRY_WAIT;
-  r.good = graded > 0 ? (share[4] + share[3]) / graded : 0;
-  r.score = graded > 0 ? (share[4]*4 + share[3]*3 + share[2]*2 + share[1]) / graded : 0; // 1..4
+  r.good = graded > 0 ? (share[5] + share[4] + share[3]) / graded : 0;
+  r.top = graded > 0 ? share[5] / graded : 0;
+  r.score = graded > 0 ? (share[5]*5 + share[4]*4 + share[3]*3 + share[2]*2 + share[1]) / graded : 0; // 1..5
   return Object.assign(r, {share, warn, segs, ferries});
 }
 
@@ -342,7 +417,7 @@ function choose(){
   if (state.pick && R.some(r => r.id === state.pick)) return R.find(r => r.id === state.pick);
   const w = state.w / 4, tMin = Math.min(...R.map(r => r.time));
   // cost: extra time vs. path badness; w=0 → shortest, w=1 → best paths
-  const cost = r => (1 - w) * (r.time / tMin) + w * (4.2 - r.score) * 1.5;
+  const cost = r => (1 - w) * (r.time / tMin) + w * (5.2 - r.score) * 1.2;
   return R.reduce((a, b) => cost(b) < cost(a) ? b : a);
 }
 
@@ -354,14 +429,19 @@ async function route(opt = {}){
   const found = [];
   let fitted = !!opt.quiet; const errs = [];
   loadTram().then(() => { if (id === state.req && tram.ready && state.routes.length) { state.routes.forEach(summarize); draw(); render(); } });
-  await Promise.all(CANDIDATES.map(([p, a]) => fetchRoute(p, a).then(r => {
+  const add = (p, a, kind) => fetchRoute(p, a, kind).then(r => {
     if (id !== state.req) return;
     if (found.some(x => Math.abs(x.dist - r.dist) < Math.max(25, r.dist * 0.01) && Math.abs(x.score - r.score) < 0.05)) return;
     found.push(r); found.sort((x,y) => x.time - y.time);
     state.routes = found;
     draw(); render();
     if (!fitted) { fitted = true; fit(r); }
-  }).catch(e => errs.push(e))));
+  }).catch(e => { errs.push(e); if (/^custom_/.test(p)) dropProfiles(); });
+  // the standard routes start right away; ours follow as soon as the profile is uploaded (or the old quiet profile if that fails)
+  const generic = [add('fastbike', 0), add('trekking', 0)];
+  await Promise.race([loadProfiles(), new Promise(res => setTimeout(res, 6000))]);
+  const own = custom.ids ? [add(custom.ids[0], 0, 'comfort'), add(custom.ids[1], 0, 'scenic'), add(custom.ids[1], 1, 'scenic')] : [add('safety', 0), add('trekking', 1), add('safety', 1)];
+  await Promise.all([...generic, ...own]);
   if (id === state.req && !found.length && !opt.quiet) {
     routeLayer.clearLayers();
     const e = errs[0] || new Error('');
@@ -399,7 +479,7 @@ function explain(r, ll){
 
 const fmtT = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m}<span>min</span>` : `${Math.floor(m/60)}<span>h</span> ${m%60}<span>min</span>`; };
 const fmtD = m => m < 1000 ? `${Math.round(m/10)*10} m` : `${(m/1000).toFixed(1)} km`;
-const qbar = r => { const tot = Object.values(r.share).reduce((a,b) => a+b, 0) || 1; return `<div class="bar">${[4,3,2,1,'f'].map(g => `<i style="width:${r.share[g]/tot*100}%;background:${GC[g]}"></i>`).join('')}</div>`; };
+const qbar = r => { const tot = Object.values(r.share).reduce((a,b) => a+b, 0) || 1; return `<div class="bar">${LEVELS.map(g => `<i style="width:${r.share[g]/tot*100}%;background:${GC[g]}"></i>`).join('')}</div>`; };
 
 function render(){
   const r = choose(); if (!r) return;
@@ -410,11 +490,11 @@ function render(){
   $('out').innerHTML = `<div class="res">
     <div class="big hide-ride">${fmtT(r.time)}<em>${fmtD(r.dist)} · ${Math.round(r.good*100)}% good paths</em></div>
     ${qbar(r)}
-    <div class="legend">${[4,3,2,1,'f'].filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
+    <div class="legend">${LEVELS.filter(g => r.share[g] > 0).map(g => `<span style="--c:${GC[g]}">${GN[g]} ${fmtD(r.share[g])}</span>`).join('')}</div>
     <ul class="warn hide-ride">${warns.length ? warns.map(([k,d]) => `<li>${fmtD(d)} ${WARN[k]}</li>`).join('') : `<li class="ok">No ${tram.ready ? 'tram tracks, ' : ''}cobbles or busy roads found on this route</li>`}${r.ferries ? `<li class="ok">Takes ${r.ferries > 1 ? r.ferries + ' ferries' : 'the ferry'} (free, about 5 min wait included)</li>` : ''}${parksHtml(r)}</ul>
     <div class="acts hide-ride"><button class="go" id="go">Start ride</button><button id="share">Share</button></div>
     ${stepsHtml(r)}
-    ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% great or good paths${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''}</small></button>`).join('')}</div>` : ''}
+    ${R.length > 1 ? `<div class="opts hide-min hide-ride">${R.map(x => `<button class="opt" data-id="${x.id}" aria-pressed="${x === r}"><span class="t"><span>${esc(KIND[x.kind] || 'Route')} · ${fmtD(x.dist)}${label(x)}</span><b>${Math.round(x.time/60)} min</b></span>${qbar(x)}<small>${Math.round(x.good*100)}% good or better${x.top >= 0.05 ? ` · ${Math.round(x.top*100)}% top routes` : ''}${x.share[1] > 50 ? ` · ${fmtD(x.share[1])} poor` : ''}</small></button>`).join('')}</div>` : ''}
   </div>`;
   $('out').querySelectorAll('.opt').forEach(b => b.onclick = () => { state.pick = b.dataset.id; draw(); render(); });
   $('go').onclick = startRide;
