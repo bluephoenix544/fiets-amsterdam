@@ -147,6 +147,12 @@ details dd{margin:0}
 .ridebar .big{flex:1 0 100%;font-size:32px;margin-bottom:6px}
 .ridebar #recenter{flex:1}
 .ridebar .icon{background:var(--soft);color:var(--ink);width:44px;min-height:44px}
+.rc{display:flex;align-items:center;gap:8px;margin:6px 0 8px;font-size:13px;font-weight:600;color:var(--mute)}
+.rc span{flex:1}
+.rc button{width:28px;min-height:28px;height:28px;padding:0;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 0 0 1px var(--line)}
+.rc button.q{background:linear-gradient(90deg,var(--g5) 0 34%,var(--g3) 34% 67%,var(--g2) 67%)}
+.rc button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+.panel.min .rc{display:none}
 .simbar{display:none;align-items:center;gap:6px;margin-top:8px;font-size:13px;color:var(--mute)}
 .simbar button{min-height:32px;padding:0 10px;font-size:13px;border-radius:999px}
 .simbar button[aria-pressed=true]{background:var(--g5);color:#fff}
@@ -220,6 +226,7 @@ details dd{margin:0}
     <input type="range" id="w" min="0" max="4" step="1" value="2" aria-label="Trade-off between shortest route and best cycle paths">
   </div>
   </div>
+  <div class="rc" id="rc" role="group" aria-label="Route colour"><span>Route colour</span><button data-c="q" class="q" title="Path quality colours" aria-label="Path quality colours"></button><button data-c="#e3001b" style="--c:#e3001b" title="Red" aria-label="Red"></button><button data-c="#ec4899" style="--c:#ec4899" title="Pink" aria-label="Pink"></button><button data-c="#7c3aed" style="--c:#7c3aed" title="Purple" aria-label="Purple"></button><button data-c="#f97316" style="--c:#f97316" title="Orange" aria-label="Orange"></button><button data-c="#0891b2" style="--c:#0891b2" title="Teal" aria-label="Teal"></button><button data-c="#14161a" style="--c:#14161a" title="Black" aria-label="Black"></button></div>
   <div id="out"><p class="hint">Search for a place or tap the map twice: the first tap sets the start, the second the destination. Drag the pins to adjust.</p></div>
   <div class="wx hide-min" id="wx" hidden></div>
   <details class="hide-min hide-ride"><summary>What makes a path good or bad?</summary>

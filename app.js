@@ -206,6 +206,15 @@ base.addTo(map);
 $('lyBike').setAttribute('aria-pressed', base === bike);
 $('lyBike').onclick = () => { setBase(base === bike ? plain : bike); store.set('base', base === bike ? 'bike' : 'plain'); };
 
+/* ---------- route colour ---------- */
+function setRC(c){
+  if (c) store.set('rc', c);
+  const cur = store.get('rc') || 'q';
+  document.querySelectorAll('#rc button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === cur));
+  if (c) draw();
+}
+document.querySelectorAll('#rc button').forEach(b => b.onclick = () => setRC(b.dataset.c));
+
 /* ---------- quality overlay ---------- */
 const qLayer = L.layerGroup().addTo(map);
 const q = {on: store.get('qon') !== false, loaded:null, level:0, ctrl:null, ways:null};
@@ -515,7 +524,8 @@ function draw(){
   if (!sel) return;
   L.polyline(sel.coords, {color:'#111', weight:16, opacity:1, interactive:false}).addTo(routeLayer);
   L.polyline(sel.coords, {color:'#fff', weight:12, opacity:1, interactive:false}).addTo(routeLayer);
-  sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: GC[s.g], weight:8, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
+  const rc = store.get('rc') || 'q';
+  sel.segs.forEach(s => { if (s.pts.length > 1) L.polyline(s.pts, {color: rc === 'q' ? GC[s.g] : rc, weight:8, opacity:1, dashArray: s.g === 'f' ? '2 9' : null, interactive:false}).addTo(routeLayer); });
   for (const p of sel.lights) L.circleMarker(p, {radius:4, color:'#fff', weight:1.5, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(routeLayer);
   // invisible wide line on top: tap the route to see why a part got its grade
   L.polyline(sel.coords, {color:'#000', weight:24, opacity:0.01}).on('click', e => { L.DomEvent.stop(e); explain(sel, e.latlng); }).addTo(routeLayer);
@@ -674,6 +684,9 @@ function navView(on){
     st.inset = 'auto'; st.left = (cx - rad) + 'px'; st.top = (cy - rad) + 'px'; st.width = st.height = rad * 2 + 'px';
     st.transform = `rotate(${ride.rot}deg)`;
   } else { st.inset = st.left = st.top = st.width = st.height = st.transform = ''; ride.rot = 0; }
+  // while riding only the route is shown: no path quality lines and no bike map (its cycle paths are drawn in blue)
+  if (on) { map.removeLayer(qLayer); if (base === bike) { ride.base = bike; setBase(plain); } }
+  else { qLayer.addTo(map); if (ride.base) { setBase(ride.base); ride.base = null; } }
   GESTURES.forEach(g => map[g] && map[g][on ? 'disable' : 'enable']());
   map.closePopup();
   map.invalidateSize({animate:false});
@@ -814,6 +827,7 @@ if (saved && saved.from) setPoint('from', saved.from.lat, saved.from.lng, saved.
 if (saved && saved.to) setPoint('to', saved.to.lat, saved.to.lng, saved.to.label);
 window.fiets = {map};
 setBike(store.get('bike') === 'ebike' ? 'ebike' : 'bike');
+setRC();
 setQ(q.on);
 renderWx();
 if (hp) { reverse('from', L.latLng(hp[0], hp[1])); reverse('to', L.latLng(hp[2], hp[3])); }
