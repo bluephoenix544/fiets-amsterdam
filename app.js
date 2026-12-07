@@ -194,12 +194,11 @@ function inPark(pts, parks){
 /* ---------- map ---------- */
 const map = L.map('map', {zoomControl:false, preferCanvas:true}).setView(AMS, 13);
 L.control.zoom({position:'bottomright'}).addTo(map);
-const plain = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:20, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; CARTO'});
 const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'});
-let base = plain;
+let base = osm;
 const setBase = l => { map.removeLayer(base); base = l; base.addTo(map); base.bringToBack(); };
 // if a map background fails to load, fall back to the next provider
-const chain = [plain, osm];
+const chain = [osm];
 chain.forEach(l => { l._bad = 0; l._ok = 0; l.on('tileload', () => l._ok++); l.on('tileerror', () => { if (l !== base || l._ok || ++l._bad < 4) return; const next = chain.find(x => x !== l && !x._bad); if (next) setBase(next); }); });
 base.addTo(map);
 
