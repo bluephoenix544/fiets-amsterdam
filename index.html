@@ -111,7 +111,7 @@ details dt{width:14px;height:14px;border-radius:4px;margin-top:3px}
 details dd{margin:0}
 .dirs ol{list-style:none;margin:6px 0 0;padding:0}
 .dirs li{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line);color:var(--ink)}
-.dirs li i,.next i{font-style:normal;font-weight:700;width:20px;text-align:center;flex:none}
+.dirs li i{font-style:normal;font-weight:700;width:20px;text-align:center;flex:none}
 .dirs li span{flex:1}
 .dirs li b{white-space:nowrap;color:var(--mute);font-weight:500}
 .foot{font-size:12px;color:#8b8f99;margin:12px 0 0}
@@ -143,33 +143,51 @@ details dd{margin:0}
 .leaflet-popup-content{font:14px/1.4 Barlow,system-ui,sans-serif;margin:12px 14px}
 .leaflet-popup-content b.g{display:inline-block;color:#fff;border-radius:999px;padding:0 8px;margin-right:6px}
 
-/* riding */
-.ridebar{display:none;align-items:center;gap:8px;flex-wrap:wrap}
-.ridebar .big{flex:1 0 100%;font-size:32px;margin-bottom:6px}
-.ridebar #recenter{flex:1}
-.ridebar .icon{background:var(--soft);color:var(--ink);width:44px;min-height:44px}
+/* riding: next turn on top, time left and controls in a small sheet at the bottom */
+.ridebar{display:none;align-items:center;gap:10px}
+.eta{flex:1}
+.eta .big{font-size:30px;color:var(--g5)}
+.eta .big span{color:var(--g5)}
+.eta .sub{font-size:15px;color:var(--mute);font-weight:500;margin-top:3px;white-space:nowrap}
+.ridebar #recenter{border-radius:999px;background:#fff;border:1px solid var(--line);min-height:48px;padding:0 16px}
+.stop{background:var(--red);color:#fff;border-radius:999px;min-height:48px;padding:0 20px}
+.stop:hover{background:#c90018}
+.zooms{display:none}
+.riding .zooms{display:flex;flex-direction:column;position:fixed;z-index:600;right:12px;top:42%;background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(20,22,26,.2);overflow:hidden}
+.zooms button{width:46px;min-height:46px;padding:0;background:#fff;border-radius:0;font-size:22px;font-weight:500}
+.zooms button + button{border-top:1px solid var(--line)}
+.street{display:none}
+.riding .street:not(:empty){display:block;position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);background:#fff;color:var(--ink);font-weight:600;font-size:15px;padding:7px 16px;border-radius:999px;box-shadow:0 2px 10px rgba(20,22,26,.2);white-space:nowrap;max-width:80%;overflow:hidden;text-overflow:ellipsis}
 .rc{display:flex;align-items:center;gap:8px;margin:6px 0 8px;font-size:13px;font-weight:600;color:var(--mute)}
 .rc span{flex:1}
 .rc button{width:28px;min-height:28px;height:28px;padding:0;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 0 0 1px var(--line)}
 .rc button.q{background:linear-gradient(90deg,var(--g5) 0 34%,var(--g3) 34% 67%,var(--g2) 67%)}
 .rc button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
 .panel.min .rc{display:none}
-.simbar{display:none;align-items:center;gap:6px;margin-top:8px;font-size:13px;color:var(--mute)}
+.simbar{display:none;align-items:center;gap:6px;margin-top:10px;font-size:13px;color:var(--mute)}
 .simbar button{min-height:32px;padding:0 10px;font-size:13px;border-radius:999px}
 .simbar button[aria-pressed=true]{background:var(--g5);color:#fff}
 .riding.simming .simbar{display:flex}
 .riding .ridebar{display:flex}
-.riding .hide-ride,.riding #out,.riding #wx{display:none}
-.stop{background:var(--red);color:#fff}
-.stop:hover{background:#c90018}
+.riding .hide-ride,.riding #out,.riding #wx,.riding .grip,.riding:not(.simming) .rc{display:none}
+.riding .rc{margin:8px 0 0}
+.panel.riding{overflow:visible;left:0;right:0;top:auto;bottom:0;width:auto;max-height:none;border-radius:22px 22px 0 0;padding:16px 16px calc(12px + env(safe-area-inset-bottom))}
 .next{display:none}
-.riding .next:not([hidden]){display:flex;gap:12px;align-items:center;position:fixed;z-index:600;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));margin:0;background:var(--g5);color:#fff;font-size:20px;font-weight:600;padding:14px 16px;border-radius:16px;box-shadow:var(--sh)}
-.riding .next i{font-size:34px;width:36px;line-height:1}
-.riding .next b{font-weight:700;margin-right:6px}
-.navattr{display:none;font-size:11px;color:var(--mute);margin:8px 0 0}
-.riding .navattr{display:block}
+.riding .next:not([hidden]){display:flex;gap:14px;align-items:center;position:fixed;z-index:600;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));margin:0;background:var(--g5);color:#fff;padding:14px 18px;border-radius:18px;box-shadow:var(--sh)}
+.next svg{width:46px;height:46px;flex:none}
+.next div{flex:1}
+.next b{display:block;font-size:30px;font-weight:700;line-height:1.05;letter-spacing:-.01em}
+.next span{display:block;font-size:18px;font-weight:500;line-height:1.25;opacity:.95;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.next em{position:absolute;left:0;top:calc(100% - 6px);font-style:normal;font-size:14px;font-weight:600;background:#00522f;color:#fff;padding:10px 12px 6px;border-radius:0 0 14px 14px;display:flex;align-items:center;gap:6px;z-index:-1}
+.next em svg{width:18px;height:18px}
+.navattr{display:none;font-size:10px;color:#9a9ea8;margin:8px 0 0}
+.riding .navattr{display:block;order:9}
+.panel.riding{display:flex;flex-direction:column}
+@media(min-width:701px){
+ .panel.riding{left:calc(50% - 240px);right:auto;width:480px;bottom:16px;border-radius:22px}
+ .riding .next:not([hidden]){left:calc(50% - 240px);right:auto;width:480px}
+}
 .grip,.mark{display:none}
-@media(min-width:701px){.riding .next:not([hidden]){left:432px;max-width:520px}}
 @media(max-width:700px){
  .panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:64%;border-radius:22px 22px 0 0;padding:6px 14px calc(14px + env(safe-area-inset-bottom))}
  .panel.min .hide-min{display:none}
@@ -198,13 +216,13 @@ details dd{margin:0}
 <section class="panel" id="panel">
   <button class="grip" id="grip" aria-label="Show or hide route panel"></button>
   <div class="brand hide-ride"><svg viewBox="0 0 14 40" aria-hidden="true"><path d="M2.500 2.500l9 9m0-9l-9 9M2.500 15.500l9 9m0-9l-9 9M2.500 28.500l9 9m0-9l-9 9" fill="none" stroke="#e3001b" stroke-width="3.400"/></svg><div><h1>Fiets Amsterdam</h1><p>Bike routes over the best paths</p></div></div>
+  <div class="street" id="street"></div>
   <div class="ridebar">
-    <div class="big" id="left">…</div>
-    <button class="icon" id="zout" aria-label="Zoom out">−</button>
-    <button class="icon" id="zin" aria-label="Zoom in">+</button>
+    <div class="eta"><div class="big" id="left">…</div><div class="sub" id="left2"></div></div>
     <button id="recenter">Overview</button>
     <button class="stop" id="stop">Stop</button>
   </div>
+  <div class="zooms"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button></div>
   <div class="simbar"><span>Test ride, speed</span><button data-x="1">1×</button><button data-x="5" aria-pressed="true">5×</button><button data-x="20">20×</button></div>
   <div class="next" id="next" hidden></div>
   <p class="navattr">Map &copy; OpenStreetMap contributors</p>

@@ -639,7 +639,14 @@ function buildSteps(r, segs){
   return keep;
 }
 const ARROW = {start:'●', straight:'↑', left:'←', right:'→', 'slight left':'↖', 'slight right':'↗', 'sharp left':'↙', 'sharp right':'↘'};
-const stepText = s => s.turn === 'start' ? `Start on ${s.name || 'the path'}` : s.turn === 'straight' ? `Continue onto ${s.name}` : `${s.turn[0].toUpperCase() + s.turn.slice(1)}${s.name ? ' onto ' + s.name : ''}`;
+const turnWord = t => /^(left|right)$/.test(t) ? 'Turn ' + t : t[0].toUpperCase() + t.slice(1);
+const stepText = s => s.turn === 'start' ? `Start on ${s.name || 'the path'}` : s.turn === 'straight' ? `Continue onto ${s.name}` : `${turnWord(s.turn)}${s.name ? ' onto ' + s.name : ''}`;
+// turn arrows for the navigation banner, drawn as lines so they stay sharp at any size
+const ARROW_SVG = (() => {
+  const wrap = (d, flip) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"${flip ? ' style="transform:scaleX(-1)"' : ''}>${d}</svg>`;
+  const up = '<path d="M12 21V4M6 10l6-6 6 6"/>', turn = '<path d="M17 21v-8a4 4 0 0 0-4-4H5M10 4L5 9l5 5"/>', slight = '<path d="M15 21v-6L6 6M6 13V6h7"/>', sharp = '<path d="M17 21V9a4 4 0 0 0-7-2.600L6 11M6 5v6h6" transform="rotate(0)"/>';
+  return {straight:wrap(up), left:wrap(turn), right:wrap(turn, 1), 'slight left':wrap(slight), 'slight right':wrap(slight, 1), 'sharp left':wrap('<path d="M17 21V8a3 3 0 0 0-5.500-1.700L6 15M6 9v6h6"/>'), 'sharp right':wrap('<path d="M17 21V8a3 3 0 0 0-5.500-1.700L6 15M6 9v6h6"/>', 1), arrive:wrap('<path d="M12 21s-6-5.300-6-10a6 6 0 0 1 12 0c0 4.700-6 10-6 10z"/><circle cx="12" cy="11" r="2"/>')};
+})();
 function stepsHtml(r){
   if (!r.steps || r.steps.length < 2) return '';
   return `<details class="dirs hide-min hide-ride"><summary>Directions, ${r.steps.length} steps</summary><ol>${r.steps.map(s => `<li><i>${ARROW[s.turn]}</i><span>${esc(stepText(s))}</span><b>${fmtD(s.d)}</b></li>`).join('')}<li><i>◆</i><span>Arrive at ${esc(state.to.label)}</span><b></b></li></ol></details>`;
@@ -675,7 +682,7 @@ function navView(on){
   document.body.classList.toggle('nav', on);
   if (on) {
     const w = innerWidth, h = innerHeight, wide = w > 700;
-    const cx = wide ? (w + 420) / 2 : w / 2, cy = wide ? h * 0.68 : h * 0.6;
+    const cx = w / 2, cy = h * (wide ? 0.62 : 0.58);
     const rad = Math.ceil(Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy))) + 20;
     st.inset = 'auto'; st.left = (cx - rad) + 'px'; st.top = (cy - rad) + 'px'; st.width = st.height = rad * 2 + 'px';
     st.transform = `rotate(${ride.rot}deg)`;
@@ -711,7 +718,8 @@ function startRide(test){
   begin(() => {
     ride.on = true; ride.follow = true; ride.off = 0; ride.last = Date.now(); ride.zoom = 18;
     const sel = choose(); if (sel) state.pick = sel.id;
-    $('panel').classList.add('riding'); $('recenter').textContent = 'Overview';
+    $('panel').classList.add('riding'); $('panel').classList.remove('min'); $('recenter').textContent = 'Overview';
+    if (sel && !sel.steps) sel.steps = buildSteps(sel, []);   // no street names yet: turns from the shape of the route
     draw(); navView(true);
     map.setView(me.pos, ride.zoom, {animate:false});
     rideTick(); keepAwake();
@@ -719,7 +727,7 @@ function startRide(test){
 }
 function stopRide(msg){
   simStop();
-  ride.on = false; $('panel').classList.remove('riding'); $('next').hidden = true;
+  ride.on = false; ride.done = null; $('panel').classList.remove('riding'); $('next').hidden = true;
   navView(false);
   try { if (ride.lock) ride.lock.release(); } catch(e) {} ride.lock = null;
   draw(); render();
@@ -730,14 +738,25 @@ function rideTick(){
   const r = choose(); if (!r || !me.pos) return;
   let bi = 1, bd = Infinity;
   for (let i = 1; i < r.coords.length; i++) { const d = segDist(me.pos, r.coords[i-1], r.coords[i]); if (d < bd) { bd = d; bi = i; } }
-  const left = Math.max(0, r.dist - r.cum[bi] + dist(me.pos, r.coords[bi]));
-  $('left').innerHTML = `${fmtT(left / SPEED)}<em>${fmtD(left)} left</em>`;
-  const nx = (r.steps || []).find(s => s.i >= bi && s.turn !== 'start');
-  $('next').hidden = !nx;
-  if (nx) { const dn = Math.max(0, r.cum[nx.i] - r.cum[bi] + dist(me.pos, r.coords[bi])); $('next').innerHTML = `<i>${ARROW[nx.turn]}</i><span>${dn < 25 ? '' : '<b>' + fmtD(dn) + '</b> '}${esc(stepText(nx))}</span>`; }
+  const toNode = dist(me.pos, r.coords[bi]), left = Math.max(0, r.dist - r.cum[bi] + toNode);
+  const at = new Date(Date.now() + left / SPEED * 1000);
+  $('left').innerHTML = fmtT(left / SPEED);
+  $('left2').textContent = `${fmtD(left)} · arrive ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const steps = r.steps || [], ni = steps.findIndex(s => s.i >= bi && s.turn !== 'start'), nx = steps[ni], n2 = nx && steps[ni + 1];
+  const dn = nx ? Math.max(0, r.cum[nx.i] - r.cum[bi] + toNode) : left;
+  const then = n2 && n2.turn !== 'straight' && r.cum[n2.i] - r.cum[nx.i] < 200 ? `<em>Then ${ARROW_SVG[n2.turn]}</em>` : '';
+  $('next').hidden = false;
+  $('next').innerHTML = nx
+    ? `${ARROW_SVG[nx.turn]}<div><b>${dn < 20 ? 'Now' : fmtD(dn)}</b><span>${esc(nx.turn === 'straight' ? stepText(nx) : nx.name ? 'onto ' + nx.name : turnWord(nx.turn))}</span></div>${then}`
+    : `${ARROW_SVG.arrive}<div><b>${fmtD(left)}</b><span>${esc(/^[-\d., ]*$/.test(state.to.label || '') ? 'to your destination' : state.to.label)}</span></div>`;
+  let cur = null; for (const s of steps) if (s.i < bi || s.turn === 'start') cur = s;
+  $('street').textContent = cur && cur.name || '';
+  // the part behind you turns grey
+  if (!ride.done || !routeLayer.hasLayer(ride.done)) ride.done = L.polyline([], {color:'#aab0b8', weight:8, opacity:1, interactive:false}).addTo(routeLayer);
+  ride.done.setLatLngs(r.coords.slice(0, bi).concat([me.pos]));
   if (ride.follow) {
     // which way is "ahead": the phone's own heading when you are moving, otherwise the direction of the route about 30 m on
-    let k = bi; while (k < r.coords.length - 1 && r.cum[k] - r.cum[bi] < 30) k++;
+    let k = bi; while (k < r.coords.length - 1 && toNode + r.cum[k] - r.cum[bi] < 30) k++;
     const ahead = dist(me.pos, r.coords[k]) > 5 ? bearing(me.pos, r.coords[k]) : bearing(r.coords[bi - 1], r.coords[bi]);
     turnMap(!sim.on && me.heading !== null && me.speed > 2 && bd < 40 ? me.heading : ahead);
     map.setView(me.pos, ride.zoom, {animate:true, duration:0.8});
