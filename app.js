@@ -204,35 +204,65 @@ base.addTo(map);
 
 /* ---------- pixel art landmarks ---------- */
 // Famous buildings drawn as pixel art, standing on their spot. They sit under the route and the street colours,
-// never catch a tap, and fade back while a route is shown. Fewer show when zoomed out so they do not pile up.
+// never catch a tap, and fade back while a route is shown. They shrink as you zoom out, and where two would
+// overlap only the better known one (earlier in the list) is shown.
 const LANDMARKS = [
-  // [file, name, lat, lng, min zoom]
-  ['centraal', 'Centraal Station', 52.3791, 4.9003, 13],
-  ['rijksmuseum', 'Rijksmuseum', 52.3600, 4.8852, 13],
-  ['westerkerk', 'Westerkerk', 52.3746, 4.8838, 13],
-  ['paleis', 'Royal Palace', 52.3731, 4.8912, 13],
-  ['de-gooyer', 'De Gooyer windmill', 52.3668, 4.9265, 13],
-  ['munttoren', 'Munttoren', 52.3672, 4.8934, 14],
-  ['magere-brug', 'Magere Brug', 52.3634, 4.9023, 14],
-  ['grachtenpanden', 'Canal houses', 52.3665, 4.8838, 14],
-  ['adam-toren', "A'DAM Toren", 52.3841, 4.9022, 14],
-  ['eye', 'EYE Film Museum', 52.3846, 4.9006, 15],
-  ['schreierstoren', 'Schreierstoren', 52.3764, 4.9010, 15],
+  // [file, name, lat, lng, width, height]   most famous first
+  ['centraal', 'Centraal Station', 52.3791, 4.9003, 62, 52],
+  ['rijksmuseum', 'Rijksmuseum', 52.36, 4.8852, 62, 47],
+  ['paleis', 'Royal Palace', 52.3731, 4.8912, 62, 56],
+  ['westerkerk', 'Westerkerk', 52.3746, 4.8838, 18, 56],
+  ['de-gooyer', 'De Gooyer windmill', 52.3668, 4.9265, 38, 57],
+  ['magere-brug', 'Magere Brug', 52.3634, 4.9023, 62, 38],
+  ['munttoren', 'Munttoren', 52.3672, 4.8934, 14, 52],
+  ['adam-toren', "A'DAM Toren", 52.3841, 4.9022, 32, 57],
+  ['anne-frank', 'Anne Frank House', 52.3752, 4.884, 25, 54],
+  ['van-gogh', 'Van Gogh Museum', 52.3584, 4.8811, 59, 34],
+  ['concertgebouw', 'Concertgebouw', 52.3563, 4.8791, 87, 52],
+  ['grachtenpanden', 'Canal houses', 52.3665, 4.8838, 62, 48],
+  ['waag', 'De Waag', 52.3727, 4.9003, 63, 72],
+  ['scheepvaartmuseum', 'Scheepvaartmuseum', 52.3717, 4.915, 65, 46],
+  ['stedelijk', 'Stedelijk Museum', 52.358, 4.8798, 63, 46],
+  ['eye', 'EYE Film Museum', 52.3846, 4.9006, 62, 23],
+  ['oude-kerk', 'Oude Kerk', 52.3742, 4.898, 59, 98],
+  ['zuiderkerk', 'Zuiderkerk', 52.3709, 4.9015, 35, 87],
+  ['montelbaanstoren', 'Montelbaanstoren', 52.3713, 4.9061, 33, 80],
+  ['schreierstoren', 'Schreierstoren', 52.3764, 4.901, 30, 56],
+  ['olympisch-stadion', 'Olympic Stadium', 52.3434, 4.8545, 62, 43],
+  ['artis', 'Artis zoo', 52.366, 4.9166, 69, 31],
+  ['vondelpark', 'Vondelpark', 52.3585, 4.869, 61, 41],
+  ['heineken', 'Heineken Experience', 52.3578, 4.8918, 59, 39],
+  ['beurs', 'Beurs van Berlage', 52.3753, 4.8961, 69, 59],
+  ['tuschinski', 'Tuschinski', 52.3664, 4.8946, 47, 61],
+  ['ndsm', 'NDSM wharf', 52.4012, 4.892, 60, 61],
 ];
 map.createPane('pix').style.zIndex = 390;   // below the route and street colours (400)
-const pixLayer = L.layerGroup();
+const pixLayer = L.layerGroup().addTo(map);
 const pix = {on: store.get('pixon') !== false, marks: []};
-for (const [f, name, lat, lng, z] of LANDMARKS) {
+for (const [f, name, lat, lng, w, h] of LANDMARKS) {
   const m = L.marker([lat, lng], {pane:'pix', interactive:false, keyboard:false,
-    icon: L.divIcon({className:'lm', html:`<img src="pix/${f}.png" alt="${name}" title="${name}">`, iconSize:[0,0], iconAnchor:[0,0]})});
-  m._minZ = z; pix.marks.push(m);
+    icon: L.divIcon({className:'lm', html:`<img src="pix/${f}.png" width="${w}" height="${h}" alt="${name}" title="${name}">`, iconSize:[0,0], iconAnchor:[0,0]})});
+  m._w = w; m._h = h; pix.marks.push(m);
 }
+// size of one art pixel on screen: under half at city level, full size at street level, double when zoomed right in
+const PIX_SCALE = {13: 0.4, 14: 0.5, 15: 0.75, 16: 1};
 function drawPix(){
-  const z = map.getZoom();
-  document.documentElement.style.setProperty('--pxs', z >= 16 ? 2 : 1);
-  for (const m of pix.marks) { if (pix.on && z >= m._minZ) pixLayer.addLayer(m); else pixLayer.removeLayer(m); }
+  const z = Math.round(map.getZoom()), sc = z >= 17 ? 2 : PIX_SCALE[z] || 0;
+  document.documentElement.style.setProperty('--pxs', sc);
+  document.documentElement.classList.toggle('pixsoft', sc * devicePixelRatio < 1);
+  const placed = [], gap = 3;
+  for (const m of pix.marks) {
+    let show = pix.on && sc > 0;
+    if (show) {
+      const p = map.project(m.getLatLng(), z), w = m._w * sc / 2 + gap, h = m._h * sc + gap;
+      const box = [p.x - w, p.y - h, p.x + w, p.y + gap];
+      show = !placed.some(o => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]);
+      if (show) placed.push(box);
+    }
+    if (show) pixLayer.addLayer(m); else pixLayer.removeLayer(m);
+  }
 }
-pixLayer.addTo(map); map.on('zoomend', drawPix); drawPix();
+map.on('zoomend', drawPix); drawPix();
 $('lyP').setAttribute('aria-pressed', pix.on);
 $('lyP').onclick = () => { pix.on = !pix.on; store.set('pixon', pix.on); $('lyP').setAttribute('aria-pressed', pix.on); drawPix(); };
 
