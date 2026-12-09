@@ -358,7 +358,24 @@ function setPoint(which, lat, lng, label){
   }
   savePts(); setHash();
 }
-map.on('click', e => { if (ride.on) return; const which = state.from ? 'to' : 'from'; setPoint(which, e.latlng.lat, e.latlng.lng); reverse(which, e.latlng); route(); });
+// A tap on the map only asks what you want, so you can look around freely without starting a route.
+const tapPop = L.popup({closeButton:false, className:'tap', offset:[0,-4], autoPan:false});
+let tapWasOpen = false;
+map.on('preclick', () => { tapWasOpen = !!(map._popup && map.hasLayer(map._popup)); });   // Leaflet closes an open popup before 'click' fires
+map.on('click', e => {
+  if (ride.on) return;
+  if (tapWasOpen) return;   // a tap while a question or popup was open just closes it
+  const both = [['from', 'Start here'], ['to', 'Go here']];
+  if (state.from && !state.to) both.reverse();         // with a start set, "Go here" is the likely one
+  const el = document.createElement('div');
+  el.className = 'tapbtns';
+  both.forEach(([which, label], i) => {
+    const b = document.createElement('button'); b.textContent = label; b.className = i ? '' : 'main';
+    b.onclick = ev => { ev.stopPropagation(); map.closePopup(tapPop); setPoint(which, e.latlng.lat, e.latlng.lng); reverse(which, e.latlng); route(); };
+    el.appendChild(b);
+  });
+  tapPop.setLatLng(e.latlng).setContent(el).openOn(map);
+});
 
 async function reverse(which, ll){
   try {

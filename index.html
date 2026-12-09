@@ -150,6 +150,10 @@ details dd{margin:0}
 .leaflet-bar a{width:40px!important;height:40px!important;line-height:40px!important;color:var(--ink)!important}
 .leaflet-popup-content-wrapper{border-radius:14px;box-shadow:var(--sh)}
 .leaflet-popup-content{font:14px/1.4 Barlow,system-ui,sans-serif;margin:12px 14px}
+.tap .leaflet-popup-content{margin:8px}
+.tapbtns{display:flex;gap:6px}
+.tapbtns button{font:600 15px Barlow,system-ui,sans-serif;border-radius:999px;padding:9px 14px;background:#f1f2f4;color:var(--ink);border:0;cursor:pointer;white-space:nowrap}
+.tapbtns button.main{background:var(--ink);color:#fff}
 .leaflet-popup-content b.g{display:inline-block;color:#fff;border-radius:999px;padding:0 8px;margin-right:6px}
 
 /* riding: next turn on top, time left and controls in a small sheet at the bottom */
@@ -255,7 +259,7 @@ details dd{margin:0}
   </div>
   </div>
   <div class="rc" id="rc" role="group" aria-label="Route colour"><span>Route colour</span><button data-c="q" class="q" title="Path quality colours" aria-label="Path quality colours"></button><button data-c="#e3001b" style="--c:#e3001b" title="Red" aria-label="Red"></button><button data-c="#ec4899" style="--c:#ec4899" title="Pink" aria-label="Pink"></button><button data-c="#7c3aed" style="--c:#7c3aed" title="Purple" aria-label="Purple"></button><button data-c="#f97316" style="--c:#f97316" title="Orange" aria-label="Orange"></button><button data-c="#0891b2" style="--c:#0891b2" title="Teal" aria-label="Teal"></button><button data-c="#14161a" style="--c:#14161a" title="Black" aria-label="Black"></button></div>
-  <div id="out"><p class="hint">Search for a place or tap the map twice: the first tap sets the start, the second the destination. Drag the pins to adjust.</p></div>
+  <div id="out"><p class="hint">Search for a place, or tap the map and choose "Start here" or "Go here". Drag the pins to adjust.</p></div>
   <div class="wx hide-min" id="wx" hidden></div>
   <details class="hide-min hide-ride"><summary>What makes a path good or bad?</summary>
     <dl>
