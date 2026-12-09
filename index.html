@@ -120,10 +120,18 @@ details dd{margin:0}
 /* map furniture */
 .pin{width:22px;height:22px;border-radius:50%;background:#fff;border:5px solid var(--ink);box-shadow:0 2px 6px rgba(0,0,0,.4)}
 .pin.b{background:var(--red);border-color:#fff;border-radius:6px;transform:rotate(45deg)}
-.me{width:18px;height:18px;margin:6px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.25)}
+/* pixel art: landmarks stand on their spot (bottom centre), drawn crisp at whole-pixel sizes */
+.leaflet-pix-pane{pointer-events:none;transition:opacity .3s}
+.hasroute .leaflet-pix-pane{opacity:.5}
+.lm img{position:absolute;left:0;bottom:0;transform-origin:50% 100%;transform:translateX(-50%) rotate(var(--unrot,0deg)) scale(var(--pxs,1));image-rendering:pixelated;filter:drop-shadow(0 2px 0 rgba(20,22,26,.18))}
+.me img{display:none;image-rendering:pixelated;pointer-events:none}
+.me .bk{display:block;position:absolute;width:43.5px;left:-12.75px;bottom:8px;filter:drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff) drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff)}
+.nav .me .bk{display:none}
+.nav .me .rd{display:block;position:absolute;width:24px;left:3px;top:-12px;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
+.me{position:relative;width:18px;height:18px;margin:6px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 6px rgba(37,99,235,.25)}
 .me i{display:none}
-.nav .me{width:30px;height:30px;margin:0;border:0;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.45);position:relative;transition:transform .6s linear}
-.nav .me i{display:block;position:absolute;left:7px;top:4px;border:8px solid transparent;border-top:0;border-bottom:19px solid #2563eb}
+.nav .me{width:30px;height:30px;margin:0;border:0;border-radius:50%;background:none;box-shadow:none;position:relative;transition:transform .6s linear}
+.nav .me i{display:none;position:absolute;left:7px;top:4px;border:8px solid transparent;border-top:0;border-bottom:19px solid #2563eb}
 .nav #map{transition:transform .6s linear;transform-origin:50% 50%}
 .nav .layers,.nav .qstat,.nav .leaflet-control-container{display:none}
 .park{width:22px;height:22px;border-radius:7px;background:#2563eb;color:#fff;font:700 13px/22px Barlow,system-ui,sans-serif;text-align:center;border:1px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
@@ -206,6 +214,7 @@ details dd{margin:0}
 <body>
 <div id="map" role="application" aria-label="Map of Amsterdam"></div>
 <div class="layers">
+  <button id="lyP" aria-pressed="true" title="Show famous buildings as pixel art">Pixel art</button>
   <button id="lyQ" aria-pressed="true" title="Colour streets by how good they are for cycling">Path quality</button>
 </div>
 <div class="qstat" id="qstat">

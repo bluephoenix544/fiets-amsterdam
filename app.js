@@ -202,6 +202,40 @@ const chain = [osm];
 chain.forEach(l => { l._bad = 0; l._ok = 0; l.on('tileload', () => l._ok++); l.on('tileerror', () => { if (l !== base || l._ok || ++l._bad < 4) return; const next = chain.find(x => x !== l && !x._bad); if (next) setBase(next); }); });
 base.addTo(map);
 
+/* ---------- pixel art landmarks ---------- */
+// Famous buildings drawn as pixel art, standing on their spot. They sit under the route and the street colours,
+// never catch a tap, and fade back while a route is shown. Fewer show when zoomed out so they do not pile up.
+const LANDMARKS = [
+  // [file, name, lat, lng, min zoom]
+  ['centraal', 'Centraal Station', 52.3791, 4.9003, 13],
+  ['rijksmuseum', 'Rijksmuseum', 52.3600, 4.8852, 13],
+  ['westerkerk', 'Westerkerk', 52.3746, 4.8838, 13],
+  ['paleis', 'Royal Palace', 52.3731, 4.8912, 13],
+  ['de-gooyer', 'De Gooyer windmill', 52.3668, 4.9265, 13],
+  ['munttoren', 'Munttoren', 52.3672, 4.8934, 14],
+  ['magere-brug', 'Magere Brug', 52.3634, 4.9023, 14],
+  ['grachtenpanden', 'Canal houses', 52.3665, 4.8838, 14],
+  ['adam-toren', "A'DAM Toren", 52.3841, 4.9022, 14],
+  ['eye', 'EYE Film Museum', 52.3846, 4.9006, 15],
+  ['schreierstoren', 'Schreierstoren', 52.3764, 4.9010, 15],
+];
+map.createPane('pix').style.zIndex = 390;   // below the route and street colours (400)
+const pixLayer = L.layerGroup();
+const pix = {on: store.get('pixon') !== false, marks: []};
+for (const [f, name, lat, lng, z] of LANDMARKS) {
+  const m = L.marker([lat, lng], {pane:'pix', interactive:false, keyboard:false,
+    icon: L.divIcon({className:'lm', html:`<img src="pix/${f}.png" alt="${name}" title="${name}">`, iconSize:[0,0], iconAnchor:[0,0]})});
+  m._minZ = z; pix.marks.push(m);
+}
+function drawPix(){
+  const z = map.getZoom();
+  document.documentElement.style.setProperty('--pxs', z >= 16 ? 2 : 1);
+  for (const m of pix.marks) { if (pix.on && z >= m._minZ) pixLayer.addLayer(m); else pixLayer.removeLayer(m); }
+}
+pixLayer.addTo(map); map.on('zoomend', drawPix); drawPix();
+$('lyP').setAttribute('aria-pressed', pix.on);
+$('lyP').onclick = () => { pix.on = !pix.on; store.set('pixon', pix.on); $('lyP').setAttribute('aria-pressed', pix.on); drawPix(); };
+
 /* ---------- route colour ---------- */
 function setRC(c){
   if (c) store.set('rc', c);
@@ -379,7 +413,7 @@ function onPos(p, fake){
   if (sim.on && !fake) return;   // a test ride ignores the real position
   me.pos = [p.coords.latitude, p.coords.longitude]; me.acc = p.coords.accuracy || 0;
   me.speed = p.coords.speed || 0; me.heading = typeof p.coords.heading === 'number' && !isNaN(p.coords.heading) ? p.coords.heading : null;
-  if (me.pin) me.pin.setLatLng(me.pos); else me.pin = L.marker(me.pos, {icon: L.divIcon({className:'', html:'<div class="me"><i></i></div>', iconSize:[30,30], iconAnchor:[15,15]}), interactive:false, zIndexOffset:2000}).addTo(map);
+  if (me.pin) me.pin.setLatLng(me.pos); else me.pin = L.marker(me.pos, {icon: L.divIcon({className:'', html:'<div class="me"><i></i><img class="bk" src="pix/bike.png" alt=""><img class="rd" src="pix/rider.png" alt=""></div>', iconSize:[30,30], iconAnchor:[15,15]}), interactive:false, zIndexOffset:2000}).addTo(map);
   if (ride.on) rideTick();
 }
 function watchMe(){
@@ -510,6 +544,7 @@ function fit(r){
 
 function draw(){
   const sel = choose();
+  document.body.classList.toggle('hasroute', !!sel);
   if (!!sel !== !!q.dim) { q.dim = !!sel; if (q.ways) return drawQuality(); }   // drawQuality calls back into draw
   routeLayer.clearLayers();
   if (!ride.on) state.routes.forEach(r => {
@@ -697,6 +732,7 @@ function navView(on){
 function turnMap(deg){
   ride.rot += ((-deg - ride.rot + 540) % 360) - 180;
   $('map').style.transform = `rotate(${ride.rot}deg)`;
+  $('map').style.setProperty('--unrot', `${-ride.rot}deg`);   // landmarks stay upright while the map turns
   const arrow = me.pin && me.pin.getElement() && me.pin.getElement().querySelector('.me');
   if (arrow) arrow.style.transform = `rotate(${deg}deg)`;
 }
